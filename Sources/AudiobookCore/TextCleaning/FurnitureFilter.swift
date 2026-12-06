@@ -1,0 +1,325 @@
+import Foundation
+import CoreGraphics
+
+/// Step 2: drops page numbers and running headers/footers.
+///
+/// Furniture lives at the edges of a page, in the top and bottom zones of `BookLayout`. Each page is judged as a
+/// whole (all its lines, also those of a neighbouring chapter), then the chapter's lines are looked up:
+/// 1. Page numbers in a zone are always dropped: `12`, `- 12 -`, `— 12 —`, `[12]`, `Page 12`, `Page 12 of 300`,
+///    `12 | Title`, `Title | 12`, lowercase Roman numerals (uppercase Roman only in the bottom zone). A line much
+///    larger than body text (a chapter number) is never a page number.
+/// 2. Then the zones are peeled from the page edge inwards (top zone downwards, bottom zone upwards). A line is a
+///    running head when its `LayoutProfiler.headKey` is in `layout.runningHeadKeys`; or it equals the chapter title
+///    or a heading seen elsewhere in the book (via `TitleNormalizer`); or it sits on the same row as a page number;
+///    or (top zone only) it is smaller or in another font than body text and followed by a gap of more than
+///    `gapFactor` line pitches. Peeling stops at the first line that is not furniture, so nothing below real text
+///    is ever dropped as a header.
+/// 3. Protection: a candidate that looks like body text (body font size, aligned to the column, and within
+///    `closeFactor` line pitches of the next body line, or of the previous one in the bottom zone) is kept. This
+///    keeps the first line of an opening page that sits high, a one-line last paragraph near the bottom, and a
+///    refrain that repeats in the zones. The first line of the chapter is also exempt from the font/gap rule.
+/// Lines without bounds: only exact page-number patterns and exact running-head keys at the very top or bottom
+/// of their page are dropped, and a warning is added once.
+public struct FurnitureFilter: Sendable {
+    /// A top-zone line in a smaller or different font must be followed by more than this many line pitches.
+    public static let gapFactor = 1.5
+    /// A body-like line within this many line pitches of its neighbouring body line is protected.
+    public static let closeFactor = 1.8
+    /// A page-number line may be at most this many times the body size.
+    public static let maxPageNumberScale = 1.25
+    /// At most this many lines are peeled from each edge of a page without positions.
+    static let maxTextOnlyPeel = 3
+
+    public static let noBoundsWarning =
+        "Some lines have no position: page numbers and running heads were removed by exact text only."
+
+    public init() {}
+
+    public func filter(lines: [LineRecord], document: ExtractedDocument, layout: BookLayout,
+                       chapterTitle: String? = nil) -> LineFilterResult {
+        guard !lines.isEmpty else { return LineFilterResult(lines: lines) }
+        let context = Context(lines: lines, document: document, layout: layout, chapterTitle: chapterTitle)
+
+        var decisions: [Int: [Int: RemovalReason]] = [:]
+        var kept: [LineRecord] = []
+        var removed: [RemovedLine] = []
+        var usedTextOnly = false
+        for line in lines {
+            guard document.pages.indices.contains(line.pageIndex) else { kept.append(line); continue }
+            let page = document.pages[line.pageIndex]
+            let textOnly = page.lines.contains { $0.bounds == nil }
+            if textOnly { usedTextOnly = true }
+            if decisions[line.pageIndex] == nil {
+                decisions[line.pageIndex] = textOnly ? context.judgeByText(page) : context.judgeByLayout(page)
+            }
+            if let reason = decisions[line.pageIndex]?[line.lineIndex] {
+                removed.append(RemovedLine(position: TextPosition(pageIndex: line.pageIndex, lineIndex: line.lineIndex),
+                                           text: line.text, reason: reason))
+            } else {
+                kept.append(line)
+            }
+        }
+        return LineFilterResult(lines: kept, removed: removed, warnings: usedTextOnly ? [Self.noBoundsWarning] : [])
+    }
+
+    // MARK: - Page numbers
+
+    /// True for a page-number line: `12`, `- 12 -`, `[12]`, `Page 12`, `Page 12 of 300`, `12 | Title`,
+    /// `Title | 12`, lowercase Roman numerals, and uppercase ones when `allowUpperRoman`.
+    static func isPageNumber(_ text: String, allowUpperRoman: Bool) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        func core(_ s: String) -> Bool {
+            let s = s.trimmingCharacters(in: .whitespaces)
+            return isArabic(s) || isRoman(s, allowUpper: allowUpperRoman)
+        }
+        if core(t) { return true }
+        if t.count >= 3, let first = t.first, let last = t.last {
+            let dashes: Set<Character> = ["-", "‐", "‒", "–", "—", "−", "~"]
+            if (dashes.contains(first) && dashes.contains(last)) || (first == "[" && last == "]")
+                || (first == "(" && last == ")") {
+                if core(String(t.dropFirst().dropLast())) { return true }
+            }
+        }
+        let words = t.split(whereSeparator: \.isWhitespace).map(String.init)
+        let pageWords: Set<String> = ["page", "p.", "pg", "pg.", "pp.", "seite", "página", "pagina"]
+        if let w = words.first, pageWords.contains(w.lowercased()) {
+            if words.count == 2, core(words[1]) { return true }
+            if words.count == 4, isArabic(words[1]), words[2].lowercased() == "of", isArabic(words[3]) { return true }
+        }
+        for sep in ["|", "·", "•", "∙", "‧"] where t.contains(sep) {
+            let parts = t.components(separatedBy: sep)
+            guard parts.count == 2 else { continue }
+            let a = parts[0].trimmingCharacters(in: .whitespaces), b = parts[1].trimmingCharacters(in: .whitespaces)
+            func titleLike(_ s: String) -> Bool { s.count <= 80 && s.contains { $0.isLetter } }
+            if (core(a) && titleLike(b)) || (core(b) && titleLike(a)) { return true }
+        }
+        return false
+    }
+
+    private static func isArabic(_ s: String) -> Bool {
+        (1...4).contains(s.count) && s.allSatisfy { ("0"..."9").contains($0) }
+    }
+
+    /// A canonical Roman numeral of up to 8 letters, all lowercase (or all uppercase when allowed).
+    private static func isRoman(_ s: String, allowUpper: Bool) -> Bool {
+        guard (1...8).contains(s.count) else { return false }
+        let lower = s.lowercased()
+        guard s == lower || (allowUpper && s == s.uppercased()) else { return false }
+        let values: [Character: Int] = ["i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000]
+        var total = 0, previous = 0
+        for ch in lower.reversed() {
+            guard let v = values[ch] else { return false }
+            if v < previous { total -= v } else { total += v; previous = v }
+        }
+        guard total > 0 else { return false }
+        let table: [(Int, String)] = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+                                      (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+        var rest = total, canonical = ""
+        for (amount, symbol) in table { while rest >= amount { canonical += symbol; rest -= amount } }
+        return canonical == lower
+    }
+
+    // MARK: - Context
+
+    private enum Zone { case top, bottom }
+
+    private struct Context {
+        let layout: BookLayout
+        let body: Double
+        let pitch: Double
+        let keys: Set<String>
+        let titleKey: String?
+        let sectionKeys: Set<String>
+        let bodyFontName: String?
+        /// The chapter's first line: exempt from the font/gap rule (it may sit high on the opening page).
+        let firstLine: TextPosition?
+
+        init(lines: [LineRecord], document: ExtractedDocument, layout: BookLayout, chapterTitle: String?) {
+            self.layout = layout
+            body = layout.bodyFontSize > 0 ? layout.bodyFontSize : document.bodyFontSize
+            pitch = layout.linePitch > 0 ? layout.linePitch : body * 1.2
+            keys = Set(layout.runningHeadKeys.filter { !$0.isEmpty })
+            titleKey = chapterTitle.flatMap { Self.titleKey($0) }
+            firstLine = lines.first.map { TextPosition(pageIndex: $0.pageIndex, lineIndex: $0.lineIndex) }
+
+            // Headings seen anywhere in the book (outside the zones), plus the outline's titles.
+            var sections = Set<String>()
+            for title in document.outline ?? [] {
+                if let k = Self.titleKey(title.title) { sections.insert(k) }
+            }
+            let bodySize = body
+            for page in document.pages {
+                for line in page.lines {
+                    guard let b = line.bounds, line.text.count <= 80,
+                          Self.zone(b, page: page, layout: layout) == nil else { continue }
+                    let large = line.fontSize >= bodySize * 1.15
+                    let boldHeading = line.isBold && line.fontSize >= bodySize - 0.5
+                    guard large || boldHeading, !TitleNormalizer.isLabelOnly(line.text),
+                          let k = Self.titleKey(line.text) else { continue }
+                    sections.insert(k)
+                }
+            }
+            sectionKeys = sections
+
+            // The most common font name among body-size lines of the chapter.
+            var names: [String: Int] = [:]
+            for line in lines where abs(line.fontSize - bodySize) <= 0.5 {
+                if let n = line.fontName { names[n, default: 0] += 1 }
+            }
+            bodyFontName = names.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
+        }
+
+        /// Normalized title for comparison, or nil when too short to compare safely.
+        static func titleKey(_ text: String) -> String? {
+            let k = TitleNormalizer.normalize(text)
+            return k.count >= 3 && k.contains(where: \.isLetter) ? k : nil
+        }
+
+        static func zone(_ b: CGRect, page: PageText, layout: BookLayout) -> Zone? {
+            guard page.height > 0 else { return nil }
+            let mid = Double(b.midY)
+            if mid < layout.topZone * page.height { return .top }
+            if mid > (1 - layout.bottomZone) * page.height { return .bottom }
+            return nil
+        }
+
+        // MARK: Pages with positions
+
+        func judgeByLayout(_ page: PageText) -> [Int: RemovalReason] {
+            let items = page.lines.filter { $0.bounds != nil }.sorted {
+                let a = $0.bounds!, b = $1.bounds!
+                return a.minY != b.minY ? a.minY < b.minY : (a.minX != b.minX ? a.minX < b.minX : $0.lineIndex < $1.lineIndex)
+            }
+            var reasons: [Int: RemovalReason] = [:]
+            var top: [LineRecord] = [], bottom: [LineRecord] = []
+            for line in items {
+                switch Self.zone(line.bounds!, page: page, layout: layout) {
+                case .top: top.append(line)
+                case .bottom: bottom.append(line)
+                case nil: break
+                }
+            }
+
+            // 1. Page numbers anywhere in a zone.
+            var numbers: [LineRecord] = []
+            for (zoneLines, zone) in [(top, Zone.top), (bottom, Zone.bottom)] {
+                for line in zoneLines where line.fontSize <= body * FurnitureFilter.maxPageNumberScale
+                    && FurnitureFilter.isPageNumber(line.text, allowUpperRoman: zone == .bottom) {
+                    reasons[line.lineIndex] = .pageNumber
+                    numbers.append(line)
+                }
+            }
+
+            // 2. Running heads, peeled from each edge inwards.
+            for line in top {
+                if reasons[line.lineIndex] != nil { continue }
+                guard isRunningHead(line, zone: .top, items: items, numbers: numbers) else { break }
+                reasons[line.lineIndex] = .runningHeader
+            }
+            for line in bottom.reversed() {
+                if reasons[line.lineIndex] != nil { continue }
+                guard isRunningHead(line, zone: .bottom, items: items, numbers: numbers) else { break }
+                reasons[line.lineIndex] = .runningFooter
+            }
+            return reasons
+        }
+
+        private func isRunningHead(_ line: LineRecord, zone: Zone, items: [LineRecord], numbers: [LineRecord]) -> Bool {
+            let key = LayoutProfiler.headKey(line.text)
+            var evidence = !key.isEmpty && keys.contains(key)
+            if !evidence { evidence = matchesTitle(line.text) }
+            if !evidence { evidence = numbers.contains { Self.sameRow($0, line) } }
+            if !evidence, zone == .top, line.text.count <= 100,
+               firstLine != TextPosition(pageIndex: line.pageIndex, lineIndex: line.lineIndex),
+               (isSmaller(line) || (isOtherFont(line) && !isAligned(line))) {
+                let next = neighbour(of: line, zone: .top, items: items, numbers: numbers)
+                evidence = next.map { Double($0.bounds!.minY - line.bounds!.minY) > FurnitureFilter.gapFactor * pitch } ?? true
+            }
+            return evidence && !looksLikeBody(line, zone: zone, items: items, numbers: numbers)
+        }
+
+        /// Equal to the chapter title or a known heading, ignoring a page number before or after it.
+        private func matchesTitle(_ text: String) -> Bool {
+            guard titleKey != nil || !sectionKeys.isEmpty else { return false }
+            var words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+            let separators: Set<String> = ["|", "·", "•", "-", "–", "—"]
+            func isNumber(_ w: String) -> Bool {
+                FurnitureFilter.isPageNumber(w, allowUpperRoman: false) || separators.contains(w)
+            }
+            while words.count > 1, let w = words.first, isNumber(w) { words.removeFirst() }
+            while words.count > 1, let w = words.last, isNumber(w) { words.removeLast() }
+            guard let k = Self.titleKey(words.joined(separator: " ")) else { return false }
+            return k == titleKey || sectionKeys.contains(k)
+        }
+
+        private func isBodySize(_ line: LineRecord) -> Bool {
+            abs(line.fontSize - body) <= max(0.5, 0.05 * body)
+        }
+
+        private func isSmaller(_ line: LineRecord) -> Bool {
+            line.fontSize < body - max(0.5, 0.08 * body)
+        }
+
+        private func isOtherFont(_ line: LineRecord) -> Bool {
+            guard let name = line.fontName, let bodyName = bodyFontName else { return false }
+            return name != bodyName
+        }
+
+        /// Starts at the column's left edge, or indented by at most a few ems (a paragraph's first line).
+        private func isAligned(_ line: LineRecord) -> Bool {
+            guard let b = line.bounds, layout.columnWidth > 0 else { return false }
+            let x = Double(b.minX)
+            return x >= layout.columnLeft - max(4, 0.5 * body) && x <= layout.columnLeft + 4 * body
+        }
+
+        /// Body font, aligned to the column, and close to the next (top zone) or previous (bottom zone) body line.
+        private func looksLikeBody(_ line: LineRecord, zone: Zone, items: [LineRecord], numbers: [LineRecord]) -> Bool {
+            guard isBodySize(line), isAligned(line),
+                  let other = neighbour(of: line, zone: zone, items: items, numbers: numbers),
+                  isBodySize(other) else { return false }
+            return abs(Double(other.bounds!.minY - line.bounds!.minY)) <= FurnitureFilter.closeFactor * pitch
+        }
+
+        /// The nearest line below (top zone) or above (bottom zone), skipping page numbers and lines on the same row.
+        private func neighbour(of line: LineRecord, zone: Zone, items: [LineRecord], numbers: [LineRecord]) -> LineRecord? {
+            let numberIndexes = Set(numbers.map(\.lineIndex))
+            let candidates = items.filter { other in
+                other.lineIndex != line.lineIndex && !numberIndexes.contains(other.lineIndex) && !Self.sameRow(other, line)
+                    && (zone == .top ? other.bounds!.minY > line.bounds!.minY : other.bounds!.minY < line.bounds!.minY)
+            }
+            return zone == .top ? candidates.first : candidates.last
+        }
+
+        /// Two lines on the same row: their vertical centres are within half the taller line's height.
+        static func sameRow(_ a: LineRecord, _ b: LineRecord) -> Bool {
+            guard let ra = a.bounds, let rb = b.bounds else { return false }
+            return abs(Double(ra.midY - rb.midY)) <= 0.5 * Double(max(ra.height, rb.height, 1))
+        }
+
+        // MARK: Pages without positions
+
+        /// Peels exact page numbers and exact running-head keys off the first and last lines of the page.
+        func judgeByText(_ page: PageText) -> [Int: RemovalReason] {
+            var reasons: [Int: RemovalReason] = [:]
+            let lines = page.lines
+            func judge(_ line: LineRecord, atTop: Bool) -> RemovalReason? {
+                if FurnitureFilter.isPageNumber(line.text, allowUpperRoman: !atTop) { return .pageNumber }
+                let key = LayoutProfiler.headKey(line.text)
+                if !key.isEmpty, keys.contains(key) { return atTop ? .runningHeader : .runningFooter }
+                return nil
+            }
+            var top = 0
+            while top < min(lines.count, FurnitureFilter.maxTextOnlyPeel), let r = judge(lines[top], atTop: true) {
+                reasons[lines[top].lineIndex] = r
+                top += 1
+            }
+            var bottom = lines.count - 1
+            while bottom >= top, lines.count - bottom <= FurnitureFilter.maxTextOnlyPeel,
+                  let r = judge(lines[bottom], atTop: false) {
+                reasons[lines[bottom].lineIndex] = r
+                bottom -= 1
+            }
+            return reasons
+        }
+    }
+}

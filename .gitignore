@@ -1,0 +1,19 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+xcuserdata/
+DerivedData/
+.DS_Store
+
+# Spike outputs (generated audio and reports)
+Spikes/*/output/
+
+# Local secrets and environment files
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.mobileprovision

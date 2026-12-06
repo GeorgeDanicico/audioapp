@@ -1,0 +1,240 @@
+@preconcurrency import AVFoundation
+import CoreMedia
+import Foundation
+
+/// Joins cached paragraph CAF files into one AAC `.m4a` with metadata and cover art.
+///
+/// Recipe (proven in `Spikes/SpeechSpike`): stream the parts through an `AVAudioFile` AAC writer, then add the
+/// iTunes tags with a passthrough export (no re-encode), then replace the destination atomically.
+public struct AudioEncoder: ChapterAssembling {
+    /// Frames read, converted and written at a time.
+    static let chunkFrames: AVAudioFrameCount = 16_384
+
+    public init() {}
+
+    public func assemble(parts: [AssemblyPart], metadata: ChapterAudioMetadata, settings: RenderSettings,
+                         to destination: URL) async throws -> AssembledChapter {
+        let fm = FileManager.default
+        let folder = destination.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            throw RenderError.encodingFailed("cannot create \(folder.path): \(error.localizedDescription)")
+        }
+        let token = UUID().uuidString
+        let rawURL = folder.appendingPathComponent(".\(token)-raw.m4a")
+        let taggedURL = folder.appendingPathComponent(".\(token)-tagged.m4a")
+        defer {
+            try? fm.removeItem(at: rawURL)
+            try? fm.removeItem(at: taggedURL)
+        }
+
+        let result: AssembledChapter
+        do {
+            result = try Self.writeAudio(parts: parts, settings: settings, to: rawURL)
+        } catch let error as RenderError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw RenderError.encodingFailed("writing audio: \(error.localizedDescription)")
+        }
+        try Task.checkCancellation()
+
+        do {
+            try await Self.addTags(from: rawURL, to: taggedURL, metadata: metadata)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw RenderError.encodingFailed("writing tags: \(error.localizedDescription)")
+        }
+        try Task.checkCancellation()
+
+        do {
+            if fm.fileExists(atPath: destination.path) {
+                _ = try fm.replaceItemAt(destination, withItemAt: taggedURL)
+            } else {
+                try fm.moveItem(at: taggedURL, to: destination)
+            }
+        } catch {
+            throw RenderError.encodingFailed("moving into place: \(error.localizedDescription)")
+        }
+        return result
+    }
+
+    // MARK: Audio
+
+    private static func writeAudio(parts: [AssemblyPart], settings: RenderSettings,
+                                   to url: URL) throws -> AssembledChapter {
+        let rate = settings.sampleRate
+        guard rate > 0, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate,
+                                                   channels: 1, interleaved: false) else {
+            throw RenderError.encodingFailed("invalid sample rate \(rate)")
+        }
+        let aac: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: settings.bitRate,
+        ]
+        let out = try AVAudioFile(forWriting: url, settings: aac, commonFormat: .pcmFormatFloat32,
+                                  interleaved: false)
+        var framesWritten: Int64 = 0
+        var starts: [Double] = []
+
+        func write(_ buffer: AVAudioPCMBuffer) throws {
+            guard buffer.frameLength > 0 else { return }
+            try out.write(from: buffer)
+            framesWritten += Int64(buffer.frameLength)
+        }
+
+        for part in parts {
+            try Task.checkCancellation()
+            let silenceFrames = Int64((max(0, part.silenceBefore) * rate).rounded())
+            try writeSilence(frames: silenceFrames, format: format, write: write)
+            starts.append(Double(framesWritten) / rate)
+
+            let input: AVAudioFile
+            do {
+                input = try AVAudioFile(forReading: part.fileURL, commonFormat: .pcmFormatFloat32,
+                                        interleaved: false)
+            } catch {
+                throw RenderError.encodingFailed(
+                    "cannot read \(part.fileURL.lastPathComponent): \(error.localizedDescription)")
+            }
+            try copy(input, to: format, write: write)
+        }
+        if #available(macOS 15.0, *) { out.close() }
+        return AssembledChapter(duration: Double(framesWritten) / rate, partStartSeconds: starts)
+    }
+
+    private static func writeSilence(frames: Int64, format: AVAudioFormat,
+                                     write: (AVAudioPCMBuffer) throws -> Void) throws {
+        var remaining = frames
+        while remaining > 0 {
+            let n = AVAudioFrameCount(min(remaining, Int64(chunkFrames)))
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n) else {
+                throw RenderError.encodingFailed("out of memory for silence")
+            }
+            buffer.frameLength = n
+            if let p = buffer.floatChannelData?[0] { p.update(repeating: 0, count: Int(n)) }
+            try write(buffer)
+            remaining -= Int64(n)
+        }
+    }
+
+    /// Streams `input` into `write` in chunks, converting to `format` when the file's format differs.
+    private static func copy(_ input: AVAudioFile, to format: AVAudioFormat,
+                             write: (AVAudioPCMBuffer) throws -> Void) throws {
+        let src = input.processingFormat
+        let converter: AVAudioConverter? = (src == format) ? nil : AVAudioConverter(from: src, to: format)
+        if src != format && converter == nil {
+            throw RenderError.encodingFailed("cannot convert \(src) to \(format)")
+        }
+        guard let inBuffer = AVAudioPCMBuffer(pcmFormat: src, frameCapacity: chunkFrames) else {
+            throw RenderError.encodingFailed("out of memory")
+        }
+        let ratio = format.sampleRate / src.sampleRate
+        let outCapacity = AVAudioFrameCount(Double(chunkFrames) * max(ratio, 1)) + 4096
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: outCapacity) else {
+            throw RenderError.encodingFailed("out of memory")
+        }
+
+        while true {
+            try Task.checkCancellation()
+            let remaining = input.length - input.framePosition
+            if remaining > 0 {
+                try input.read(into: inBuffer, frameCount: AVAudioFrameCount(min(Int64(chunkFrames), remaining)))
+            } else {
+                inBuffer.frameLength = 0
+            }
+            let atEnd = inBuffer.frameLength == 0
+            guard let converter else {
+                if atEnd { return }
+                try write(inBuffer)
+                continue
+            }
+            // Feed this chunk (or end-of-stream) and drain everything the converter produces for it.
+            final class Feed: @unchecked Sendable { var provided = false }
+            let feed = Feed()
+            while true {
+                outBuffer.frameLength = 0
+                var error: NSError?
+                let status = converter.convert(to: outBuffer, error: &error) { _, status in
+                    if atEnd { status.pointee = .endOfStream; return nil }
+                    if feed.provided { status.pointee = .noDataNow; return nil }
+                    feed.provided = true
+                    status.pointee = .haveData
+                    return inBuffer
+                }
+                if status == .error {
+                    throw RenderError.encodingFailed("conversion failed: \(error?.localizedDescription ?? "unknown")")
+                }
+                try write(outBuffer)
+                if status != .haveData { break }
+            }
+            if atEnd { return }
+        }
+    }
+
+    // MARK: Tags
+
+    private static func addTags(from src: URL, to dst: URL, metadata: ChapterAudioMetadata) async throws {
+        let asset = AVURLAsset(url: src)
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+            throw RenderError.encodingFailed("no passthrough export session")
+        }
+        export.metadata = metadataItems(for: metadata)
+        try await export.export(to: dst, as: .m4a)
+    }
+
+    static func metadataItems(for metadata: ChapterAudioMetadata) -> [AVMetadataItem] {
+        func text(_ id: AVMetadataIdentifier, _ value: String) -> AVMutableMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = id
+            item.value = value as NSString
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            item.extendedLanguageTag = "und"
+            return item
+        }
+        var items = [
+            text(.iTunesMetadataSongName, metadata.title),
+            text(.iTunesMetadataAlbum, metadata.bookTitle),
+        ]
+        if let author = metadata.author, !author.isEmpty {
+            items.append(text(.iTunesMetadataArtist, author))
+            items.append(text(.iTunesMetadataAlbumArtist, author))
+        }
+        if let track = trackNumberItem(number: metadata.trackNumber, count: metadata.trackCount) {
+            items.append(track)
+        }
+        if let cover = metadata.coverImage, let type = imageDataType(cover) {
+            let item = AVMutableMetadataItem()
+            item.identifier = .iTunesMetadataCoverArt
+            item.value = cover as NSData
+            item.dataType = type
+            items.append(item)
+        }
+        return items
+    }
+
+    /// `trkn` atom payload: 2 reserved bytes, track (16 bit), total (16 bit), 2 reserved bytes.
+    static func trackNumberItem(number: Int, count: Int) -> AVMutableMetadataItem? {
+        guard number > 0, number <= Int(UInt16.max) else { return nil }
+        let total = min(max(count, 0), Int(UInt16.max))
+        let bytes: [UInt8] = [0, 0, UInt8(number >> 8), UInt8(number & 0xFF),
+                              UInt8(total >> 8), UInt8(total & 0xFF), 0, 0]
+        let item = AVMutableMetadataItem()
+        item.identifier = .iTunesMetadataTrackNumber
+        item.value = Data(bytes) as NSData
+        item.dataType = kCMMetadataBaseDataType_RawData as String
+        return item
+    }
+
+    /// PNG or JPEG by magic bytes; nil for anything else (the cover is then left out).
+    static func imageDataType(_ data: Data) -> String? {
+        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return kCMMetadataBaseDataType_PNG as String }
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return kCMMetadataBaseDataType_JPEG as String }
+        return nil
+    }
+}

@@ -1,0 +1,141 @@
+{
+  "_comment" : "Expected chapter list for toc-offset.pdf (Milestone 1.2). Positions are 0-based: pageIndex is the PDF page index, lineIndex is the index in the page's lines as produced by LineExtractor (reading order, headers and page numbers included). Printed page number = pageIndex - pageOffset, so printed page 1 is pageIndex 6 (the 7th page) and pageOffset is 5. title is the contents entry as printed (leaders and page number removed, wrapped lines joined by one space); headingText lists the heading lines as they appear in the body (headingLines = its count). The first entry is the front-matter section (cover, title, copyright, contents, dedication): everything before the first chapter, kind front, no heading. Each section runs to the next entry's start; the last runs to the end of the book. tocPages are the 0-based PDF page indexes of the printed contents. No outline in the PDF.",
+  "pageCount" : 15,
+  "pageOffset" : 5,
+  "sections" : [
+    {
+      "headingLines" : 0,
+      "headingText" : [
+
+      ],
+      "kind" : "front",
+      "start" : {
+        "lineIndex" : 0,
+        "pageIndex" : 0
+      },
+      "title" : "Front matter"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Introduction"
+      ],
+      "kind" : "body",
+      "printedPage" : 1,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 6
+      },
+      "title" : "Introduction"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Chapter 1: What I Owe to Others"
+      ],
+      "kind" : "body",
+      "printedPage" : 2,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 7
+      },
+      "title" : "Chapter 1: What I Owe to Others"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Chapter 2: The Morning Resolve"
+      ],
+      "kind" : "body",
+      "printedPage" : 2,
+      "start" : {
+        "lineIndex" : 24,
+        "pageIndex" : 7
+      },
+      "title" : "Chapter 2: The Morning Resolve"
+    },
+    {
+      "headingLines" : 2,
+      "headingText" : [
+        "CHAPTER 3",
+        "On the Shortness of Life"
+      ],
+      "kind" : "body",
+      "printedPage" : 4,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 9
+      },
+      "title" : "Chapter 3: On the Shortness of Life"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Chapter 4: The Ruling Faculty"
+      ],
+      "kind" : "body",
+      "printedPage" : 5,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 10
+      },
+      "title" : "Chapter 4: The Ruling Faculty"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Chapter 5: Of the Common Nature"
+      ],
+      "kind" : "body",
+      "printedPage" : 5,
+      "start" : {
+        "lineIndex" : 19,
+        "pageIndex" : 10
+      },
+      "title" : "Chapter 5: Of the Common Nature"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Chapter 6: The Inner Citadel of the Mind"
+      ],
+      "kind" : "body",
+      "printedPage" : 7,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 12
+      },
+      "title" : "Chapter 6: The Inner Citadel of the Mind"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Notes"
+      ],
+      "kind" : "back",
+      "printedPage" : 8,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 13
+      },
+      "title" : "Notes"
+    },
+    {
+      "headingLines" : 1,
+      "headingText" : [
+        "Index"
+      ],
+      "kind" : "back",
+      "printedPage" : 9,
+      "start" : {
+        "lineIndex" : 1,
+        "pageIndex" : 14
+      },
+      "title" : "Index"
+    }
+  ],
+  "tocPages" : [
+    3,
+    4
+  ]
+}
