@@ -114,7 +114,8 @@ struct StorageSettingsPage: View {
 /// Voice picker and speech rate for new audiobooks.
 private struct VoiceCard: View {
     let render: RenderModel
-    @State private var voices = VoiceCatalog.englishVoices()
+    /// Loaded off the main thread: listing system voices is slow, and slower while a render is speaking.
+    @State private var voices: [VoiceInfo]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -122,10 +123,10 @@ private struct VoiceCard: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Theme.accent)
 
-            if voices.isEmpty {
+            if let voices, voices.isEmpty {
                 Text("No English voice is installed. Add one in System Settings → Accessibility → Spoken Content.")
                     .foregroundStyle(Theme.inkSecondary)
-            } else {
+            } else if let voices {
                 HStack {
                     Text("Voice").font(.system(size: 14, weight: .semibold))
                     Spacer()
@@ -137,6 +138,12 @@ private struct VoiceCard: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: 320)
+                }
+            } else {
+                HStack {
+                    Text("Voice").font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    ProgressView().controlSize(.small)
                 }
             }
 
@@ -161,11 +168,14 @@ private struct VoiceCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
-        .onAppear { voices = VoiceCatalog.englishVoices() }
+        .task {
+            voices = await Task.detached(priority: .userInitiated) { VoiceCatalog.englishVoices() }.value
+        }
     }
 
+    /// Resolves against the loaded list only: this getter runs on every redraw and while the menu is open.
     private var voiceBinding: Binding<String> {
-        Binding(get: { VoiceCatalog.resolve(render.voiceIdentifier)?.identifier ?? voices.first?.identifier ?? "" },
+        Binding(get: { VoiceCatalog.resolve(render.voiceIdentifier, in: voices ?? [])?.identifier ?? "" },
                 set: { render.voiceIdentifier = $0 })
     }
 

@@ -42,7 +42,7 @@ struct ChaptersTab: View {
     // MARK: - Content
 
     private func content(_ result: DetectionResult) -> some View {
-        let ids = RenderModel.chapterIDs(bookID: bookID, result: result)
+        let ids = library.chapterIDs(for: bookID, result: result)
         let rows = result.chapters.enumerated().map { Row(index: $0.offset, chapter: $0.element, chapterID: ids[$0.offset]) }
         let included = rows.filter { isIncluded($0) }
         let totalSeconds = included.reduce(0) { $0 + $1.chapter.estimatedSeconds }
@@ -88,13 +88,14 @@ struct ChaptersTab: View {
             }
             .contextMenu(forSelectionType: Int.self) { ids in
                 if let index = ids.first, result.chapters.indices.contains(index) {
-                    let status = render.status(of: RenderModel.chapterID(bookID: bookID, chapter: result.chapters[index]), in: bookID)
+                    let chapterID = rows[index].chapterID
+                    let status = render.status(of: chapterID, in: bookID)
                     Button("Render Next", systemImage: "forward.end") {
                         renderNext(index, result)
                     }
                     .disabled(!canRender || status?.isFinished == true || isRenderingStatus(status))
                     Button("Play from Here", systemImage: "play.fill") {
-                        player.play(bookID: bookID, chapterID: RenderModel.chapterID(bookID: bookID, chapter: result.chapters[index]))
+                        player.play(bookID: bookID, chapterID: chapterID)
                         openWindow(id: "player")
                     }
                     .disabled(!canRender || !library.isIncluded(result.chapters[index], at: index, in: bookID))

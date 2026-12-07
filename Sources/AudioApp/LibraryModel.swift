@@ -50,7 +50,11 @@ final class LibraryModel {
     /// Include/exclude choices that differ from the kind-based default, by chapter index. In memory only.
     private var inclusionOverrides: [UUID: [Int: Bool]] = [:]
     private var queue: [URL] = []
-    private var covers: [UUID: NSImage] = [:]
+    /// Caches filled while views draw, so not observed: a write during `body` would redraw every reader again.
+    @ObservationIgnored private var covers: [UUID: NSImage] = [:]
+    @ObservationIgnored private var chapterIDCache: [UUID: [UUID]] = [:]
+    /// The last book document loaded for a detail page, so reopening it skips decoding the whole JSON again.
+    @ObservationIgnored private var lastDocument: (id: UUID, document: ExtractedDocument)?
 
     init(store: AppLibraryStore = AppLibraryStore()) {
         self.store = store
@@ -70,6 +74,22 @@ final class LibraryModel {
         guard let image = NSImage(contentsOf: store.coverURL(for: id)) else { return nil }
         covers[id] = image
         return image
+    }
+
+    /// Stable chapter ids for a detection result, computed once per book (one SHA-256 per chapter).
+    func chapterIDs(for id: UUID, result: DetectionResult) -> [UUID] {
+        if let ids = chapterIDCache[id], ids.count == result.chapters.count { return ids }
+        let ids = RenderModel.chapterIDs(bookID: id, result: result)
+        chapterIDCache[id] = ids
+        return ids
+    }
+
+    func cachedDocument(for id: UUID) -> ExtractedDocument? {
+        lastDocument?.id == id ? lastDocument?.document : nil
+    }
+
+    func cacheDocument(_ document: ExtractedDocument, for id: UUID) {
+        lastDocument = (id, document)
     }
 
     // MARK: - Import
@@ -232,6 +252,8 @@ final class LibraryModel {
         path.removeAll { $0 == id }
         books.removeAll { $0.id == id }
         covers[id] = nil
+        chapterIDCache[id] = nil
+        if lastDocument?.id == id { lastDocument = nil }
         detections[id] = nil
         inclusionOverrides[id] = nil
         save()
