@@ -105,13 +105,19 @@ struct BookDetailView: View {
     }
 
     private func loadDocument() async {
-        let store = library.store
         let id = bookID
+        if let cached = library.cachedDocument(for: id) {
+            document = cached
+            return
+        }
+        let store = library.store
         let result = await Task.detached(priority: .userInitiated) {
             Result { try store.loadDocument(for: id) }
         }.value
         switch result {
-        case .success(let loaded): document = loaded
+        case .success(let loaded):
+            library.cacheDocument(loaded, for: id)
+            document = loaded
         case .failure(let error): loadError = error.localizedDescription
         }
     }

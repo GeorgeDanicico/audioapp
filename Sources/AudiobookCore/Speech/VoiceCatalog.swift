@@ -96,7 +96,8 @@ public enum VoiceCatalog {
     }
 
     /// `resolve` over a ranked list: exact identifier, else same name and language, else the first voice.
-    static func resolve(_ identifier: String?, in voices: [VoiceInfo]) -> VoiceInfo? {
+    /// Use this with a list you already have: `englishVoices()` asks the system each time (tens of ms or more).
+    public static func resolve(_ identifier: String?, in voices: [VoiceInfo]) -> VoiceInfo? {
         guard let identifier, let saved = voices.first(where: { $0.identifier == identifier }) ?? nameMatch(identifier, in: voices)
         else { return voices.first }
         return saved
