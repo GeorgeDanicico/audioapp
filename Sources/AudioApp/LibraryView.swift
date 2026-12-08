@@ -1,4 +1,5 @@
 import SwiftUI
+import AudiobookCore
 
 /// The Library page: a grid of books, or one book's detail page when one is open.
 struct LibraryView: View {
@@ -6,7 +7,7 @@ struct LibraryView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
-    @State private var bookToRemove: AppBook?
+    @State private var bookToRemove: LibraryBook?
 
     var body: some View {
         ZStack {
@@ -31,7 +32,7 @@ struct LibraryView: View {
         }
     }
 
-    private var filteredBooks: [AppBook] {
+    private var filteredBooks: [LibraryBook] {
         let q = query.trimmingCharacters(in: .whitespaces)
         let books = library.books.sorted { $0.importedAt > $1.importedAt }
         guard !q.isEmpty else { return books }
@@ -74,7 +75,7 @@ struct LibraryView: View {
                                     Button("Open") { library.show(book.id) }
                                     Button("Play", systemImage: "play.fill") {
                                         player.resume(bookID: book.id)
-                                        openWindow(id: "player")
+                                        openWindow(id: WindowID.player)
                                     }
                                     Button("Show PDF in Finder") {
                                         NSWorkspace.shared.activateFileViewerSelecting([library.store.pdfURL(for: book.id)])
@@ -106,7 +107,7 @@ struct LibraryView: View {
 
 private struct BookCard: View {
     @Environment(LibraryModel.self) private var library
-    let book: AppBook
+    let book: LibraryBook
     let open: () -> Void
     @State private var isHovering = false
 
@@ -138,13 +139,13 @@ private struct BookCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+            .background(Theme.cardShape.fill(Theme.surface))
+            .overlay(Theme.cardShape
                 .strokeBorder(isHovering ? Theme.accent.opacity(0.5) : Theme.border.opacity(0.7), lineWidth: 1))
             .shadow(color: .black.opacity(isHovering ? 0.12 : 0.05), radius: isHovering ? 16 : 8, y: isHovering ? 8 : 3)
             .scaleEffect(isHovering ? 1.025 : 1)
             .offset(y: isHovering ? -3 : 0)
-            .contentShape(RoundedRectangle(cornerRadius: Theme.corner))
+            .contentShape(Theme.cardShape)
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

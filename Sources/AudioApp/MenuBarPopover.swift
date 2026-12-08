@@ -19,8 +19,8 @@ struct MenuBarPopover: View {
             }
             Divider()
             HStack {
-                Button("Open Player") { open("player") }
-                Button("Open Library") { open("library") }
+                Button("Open Player") { open(WindowID.player) }
+                Button("Open Library") { open(WindowID.library) }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }

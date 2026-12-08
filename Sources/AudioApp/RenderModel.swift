@@ -1,20 +1,15 @@
-import AppKit
-import CryptoKit
 import Foundation
 import Observation
-import OSLog
+import Synchronization
 import AudiobookCore
 
-private let log = Logger(subsystem: "dev.audioapp.AudioApp", category: "render")
-
 /// Holds the output folder for the render queue, whose closure runs off the main actor.
-private final class OutputFolderBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var url: URL?
+private final class OutputFolderBox: Sendable {
+    private let url = Mutex<URL?>(nil)
 
     var value: URL? {
-        get { lock.withLock { url } }
-        set { lock.withLock { url = newValue } }
+        get { url.withLock { $0 } }
+        set { url.withLock { $0 = newValue } }
     }
 }
 
@@ -49,14 +44,14 @@ final class RenderModel {
         didSet { UserDefaults.standard.set(speechRate, forKey: Keys.rate) }
     }
 
-    @ObservationIgnored private let store: AppLibraryStore
+    @ObservationIgnored private let store: LibraryStore
     @ObservationIgnored private let outputBox = OutputFolderBox()
     @ObservationIgnored private let queue: RenderQueue
     @ObservationIgnored private var started = false
     @ObservationIgnored private var removedBooks: Set<UUID> = []
     @ObservationIgnored private var eventTask: Task<Void, Never>?
 
-    init(store: AppLibraryStore = AppLibraryStore()) {
+    init(store: LibraryStore = LibraryStore()) {
         self.store = store
         let defaults = UserDefaults.standard
         voiceIdentifier = defaults.string(forKey: Keys.voice)
@@ -137,21 +132,20 @@ final class RenderModel {
     /// The book to show in the sidebar card: one that is rendering, else one with queued chapters.
     var activeBookID: UUID? {
         let active = statuses.keys.filter { progress(for: $0) != nil }
-        return active.first { id in statuses[id]?.values.contains { if case .rendering = $0 { true } else { false } } == true }
-            ?? active.first
+        return active.first { statuses[$0]?.values.contains(where: \.isRendering) == true } ?? active.first
     }
 
     // MARK: - Actions
 
     /// Queues the included chapters of the book with the current voice and rate.
-    func createAudiobook(book: AppBook, result: DetectionResult, isIncluded: (Int) -> Bool) async {
+    func createAudiobook(book: LibraryBook, result: DetectionResult, isIncluded: (Int) -> Bool) async {
         let indexes = result.chapters.indices.filter(isIncluded)
         await enqueue(book: book, result: result, indexes: Set(indexes))
     }
 
     /// Moves a chapter to the front of the queue, queueing it first when needed.
-    func renderNext(book: AppBook, result: DetectionResult, index: Int, isIncluded: (Int) -> Bool) async {
-        let chapterID = Self.chapterID(bookID: book.id, chapter: result.chapters[index])
+    func renderNext(book: LibraryBook, result: DetectionResult, index: Int, isIncluded: (Int) -> Bool) async {
+        let chapterID = result.chapters[index].stableID(bookID: book.id)
         switch status(of: chapterID, in: book.id) {
         case .ready, .rendering: return
         case .queued: break
@@ -168,9 +162,7 @@ final class RenderModel {
         await queue.cancel(bookID: bookID)
         await refresh(bookID)
         // The queue forgets queued chapters; drop any stale queued or rendering entries here too.
-        statuses[bookID] = statuses[bookID]?.filter {
-            if case .queued = $0.value { false } else if case .rendering = $0.value { false } else { true }
-        }
+        statuses[bookID] = statuses[bookID]?.filter { !$0.value.isActive }
     }
 
     /// Cancels the book's render when it is removed from the library.
@@ -180,9 +172,12 @@ final class RenderModel {
         await queue.cancel(bookID: bookID)
     }
 
-    private func enqueue(book: AppBook, result: DetectionResult, indexes: Set<Int>) async {
+    private func enqueue(book: LibraryBook, result: DetectionResult, indexes: Set<Int>) async {
         let chapters = indexes.sorted().enumerated().map { position, index in
-            Self.makeChapter(bookID: book.id, detected: result.chapters[index], order: position)
+            let detected = result.chapters[index]
+            var chapter = Chapter(order: position, detected: detected, id: detected.stableID(bookID: book.id))
+            chapter.isIncluded = true
+            return chapter
         }
         guard !chapters.isEmpty else { return }
         let settings = RenderSettings(voiceIdentifier: voiceIdentifier, speechRate: speechRate)
@@ -192,30 +187,5 @@ final class RenderModel {
         removedBooks.remove(book.id)
         await queue.enqueue(plan, coverImage: cover)
         await refresh(book.id)
-    }
-
-    // MARK: - Stable ids
-
-    /// Chapter ids for every detected chapter, in order, for table rows.
-    static func chapterIDs(bookID: UUID, result: DetectionResult) -> [UUID] {
-        result.chapters.map { chapterID(bookID: bookID, chapter: $0) }
-    }
-
-    static func makeChapter(bookID: UUID, detected: DetectedChapter, order: Int) -> Chapter {
-        var chapter = Chapter(order: order, detected: detected, id: chapterID(bookID: bookID, chapter: detected))
-        chapter.isIncluded = true
-        return chapter
-    }
-
-    /// Name-based UUID (SHA-256, version 5 layout) from the book id, the chapter's range and its heading lines,
-    /// so the same chapter gets the same id on every launch even though detection runs again.
-    static func chapterID(bookID: UUID, chapter: DetectedChapter) -> UUID {
-        let name = "\(bookID.uuidString)|\(chapter.start.pageIndex):\(chapter.start.lineIndex)"
-            + "|\(chapter.end.pageIndex):\(chapter.end.lineIndex)|\(chapter.headingLines)"
-        var bytes = Array(SHA256.hash(data: Data(name.utf8)).prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 }

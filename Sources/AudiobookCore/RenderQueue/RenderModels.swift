@@ -150,6 +150,19 @@ public enum ChapterRenderStatus: Codable, Sendable, Hashable {
         if case .ready = self { return true }
         return false
     }
+
+    public var isRendering: Bool {
+        if case .rendering = self { return true }
+        return false
+    }
+
+    /// Queued or rendering: still waiting for its file.
+    public var isActive: Bool {
+        switch self {
+        case .queued, .rendering: true
+        case .ready, .failed: false
+        }
+    }
 }
 
 /// Sent whenever a chapter's status changes.

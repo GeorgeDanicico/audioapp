@@ -65,7 +65,7 @@ struct ChaptersTab: View {
                 }
                 .width(50)
                 TableColumn("Pages") { row in
-                    Text("\(row.chapter.start.pageIndex + 1)–\(endPage(row.chapter) + 1)")
+                    Text("\(row.chapter.start.pageIndex + 1)–\(row.chapter.endPage + 1)")
                         .monospacedDigit().dimmed(!isIncluded(row))
                 }
                 .width(75)
@@ -93,10 +93,10 @@ struct ChaptersTab: View {
                     Button("Render Next", systemImage: "forward.end") {
                         renderNext(index, result)
                     }
-                    .disabled(!canRender || status?.isFinished == true || isRenderingStatus(status))
+                    .disabled(!canRender || status?.isFinished == true || status?.isRendering == true)
                     Button("Play from Here", systemImage: "play.fill") {
                         player.play(bookID: bookID, chapterID: chapterID)
-                        openWindow(id: "player")
+                        openWindow(id: WindowID.player)
                     }
                     .disabled(!canRender || !library.isIncluded(result.chapters[index], at: index, in: bookID))
                     if case .ready(let url, _) = status {
@@ -123,11 +123,6 @@ struct ChaptersTab: View {
     // MARK: - Rendering
 
     private var canRender: Bool { outputFolder.folderURL != nil }
-
-    private func isRenderingStatus(_ status: ChapterRenderStatus?) -> Bool {
-        if case .rendering = status { return true }
-        return false
-    }
 
     private func renderBar(_ result: DetectionResult, includedCount: Int) -> some View {
         HStack(spacing: 14) {
@@ -194,7 +189,8 @@ struct ChaptersTab: View {
             if !result.warnings.isEmpty {
                 DisclosureGroup("\(result.warnings.count) warning\(result.warnings.count == 1 ? "" : "s")") {
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
+                        ForEach(result.warnings.indices, id: \.self) { index in
+                            let warning = result.warnings[index]
                             Text(warning).font(.callout).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
@@ -217,11 +213,6 @@ struct ChaptersTab: View {
     private func includeBinding(_ row: Row) -> Binding<Bool> {
         Binding(get: { isIncluded(row) },
                 set: { library.setIncluded($0, chapter: row.chapter, at: row.index, in: bookID) })
-    }
-
-    /// Zero-based, inclusive: the last page holding a line of the chapter.
-    private func endPage(_ chapter: DetectedChapter) -> Int {
-        max(chapter.start.pageIndex, chapter.end.lineIndex == 0 ? chapter.end.pageIndex - 1 : chapter.end.pageIndex)
     }
 
     private func pageList(_ pages: [Int]) -> String {

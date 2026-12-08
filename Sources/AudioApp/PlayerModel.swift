@@ -4,11 +4,11 @@ import Observation
 import OSLog
 import AudiobookCore
 
-private let log = Logger(subsystem: "dev.audioapp.AudioApp", category: "player")
+private let log = Logger(category: "player")
 
 /// One row of the player's chapter list: an included chapter of the current book's render plan, in order.
 struct PlayerChapter: Identifiable, Hashable {
-    /// Stable chapter id (`RenderModel.chapterID`).
+    /// Stable chapter id (`DetectedChapter.stableID`).
     var id: UUID
     var title: String
     /// 1-based position among the included chapters.
@@ -22,9 +22,6 @@ struct PlayerChapter: Identifiable, Hashable {
 
 /// App-side player: what is playing, the controls, position saving, waiting for renders and the sleep timer.
 /// One instance for the app, shared by the player window, the menu bar popover and `NowPlayingController`.
-///
-/// Phase 4 contract (task 0): the views and `NowPlayingController` use only the members below. Task 3 fills in
-/// the bodies and may add private members; it does not change this surface.
 @MainActor
 @Observable
 final class PlayerModel {
@@ -90,6 +87,9 @@ final class PlayerModel {
         var token: Int
     }
 
+    static let skipBackSeconds: Double = 15
+    static let skipForwardSeconds: Double = 30
+
     private static let lastBookKey = "playerLastBookID"
     /// The sleep timer fades the volume out over this many seconds before it stops playback.
     private static let fadeSeconds: Double = 5
@@ -144,8 +144,6 @@ final class PlayerModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     // MARK: - Setup
-
-    init() {}
 
     /// Connects the player to the other models. Called from `RootView.task`; calling it again does nothing.
     func attach(render: RenderModel, library: LibraryModel) {
@@ -389,7 +387,7 @@ final class PlayerModel {
                 errorMessage = "This book has no chapters to play."
                 return
             }
-            let chapterID = RenderModel.chapterID(bookID: bookID, chapter: result.chapters[index])
+            let chapterID = result.chapters[index].stableID(bookID: bookID)
             startChapter(chapterID, position: nil, autoplay: true, token: token)
         case .failed(let message)?:
             errorMessage = message
@@ -431,28 +429,32 @@ final class PlayerModel {
             bookState = state
         }
 
-        switch render.status(of: chapterID, in: bookID) {
+        let status = render.status(of: chapterID, in: bookID)
+        switch status {
         case .ready(let fileURL, let readyDuration)?:
             if duration != readyDuration { duration = readyDuration }
             startLoad(chapterID: chapterID, fileURL: fileURL, readyDuration: readyDuration, position: target,
                       autoplay: autoplay, token: token)
         case .failed(let message)?:
-            engine.unload()
-            stopPlayingState()
-            if duration != 0 { duration = 0 }
+            unloadEngine(engine)
             errorMessage = message
         case .queued?, .rendering?, nil:
-            engine.unload()
-            stopPlayingState()
-            if duration != 0 { duration = 0 }
+            unloadEngine(engine)
             if autoplay {
                 pending = PendingChapter(chapterID: chapterID, position: target)
-                setWaiting(true, progress: Self.progress(of: render.status(of: chapterID, in: bookID)))
+                setWaiting(true, progress: Self.progress(of: status))
                 requestRender(chapterID: chapterID, token: token)
             }
         }
         rebuildChapters()
         savePosition()
+    }
+
+    /// Unloads the engine for a chapter that cannot play yet, showing it stopped with no known length.
+    private func unloadEngine(_ engine: PlaybackEngine) {
+        engine.unload()
+        stopPlayingState()
+        if duration != 0 { duration = 0 }
     }
 
     /// Asks `RenderModel.renderNext` to render the chapter first; needs the book's chapter detection, and waits
@@ -461,7 +463,7 @@ final class PlayerModel {
         guard let bookID = currentBookID, let library, let render, let book = library.book(bookID) else { return }
         switch library.detections[bookID] {
         case .done(let result)?:
-            guard let index = RenderModel.chapterIDs(bookID: bookID, result: result).firstIndex(of: chapterID) else {
+            guard let index = result.chapterIDs(bookID: bookID).firstIndex(of: chapterID) else {
                 failWaiting("This chapter is no longer in the book's chapter list. Choose another chapter.")
                 return
             }
@@ -708,7 +710,7 @@ final class PlayerModel {
             lastBookTitle = title
         }
         guard let bookID = currentBookID, let render else { return }
-        let keys = Set(render.statuses[bookID]?.keys.map { $0 } ?? [])
+        let keys = Set((render.statuses[bookID] ?? [:]).keys)
         if keys != planStatusKeys {
             planStatusKeys = keys
             plan = render.savedPlan(for: bookID)
@@ -821,7 +823,7 @@ final class PlayerModel {
     private func title(of chapterID: UUID) -> String? {
         if let chapter = plan?.chapters.first(where: { $0.id == chapterID }) { return chapter.title }
         guard let bookID = currentBookID, case .done(let result)? = library?.detections[bookID] else { return nil }
-        return result.chapters.first { RenderModel.chapterID(bookID: bookID, chapter: $0) == chapterID }?.title
+        return result.chapters.first { $0.stableID(bookID: bookID) == chapterID }?.title
     }
 
     private func setWaiting(_ waiting: Bool, progress: Double? = nil) {
@@ -965,8 +967,4 @@ final class PlayerModel {
         _ = done.wait(timeout: .now() + 2)
     }
 
-    // MARK: - Constants
-
-    static let skipBackSeconds: Double = 15
-    static let skipForwardSeconds: Double = 30
 }

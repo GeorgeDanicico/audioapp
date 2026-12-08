@@ -65,7 +65,7 @@ struct BookDetailView: View {
         }
     }
 
-    private func header(_ book: AppBook) -> some View {
+    private func header(_ book: LibraryBook) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Button("Library", systemImage: "chevron.left") { library.path = [] }
                 .buttonStyle(.pill)
@@ -80,7 +80,7 @@ struct BookDetailView: View {
                 Spacer(minLength: 20)
                 Button("Play", systemImage: "play.fill") {
                     player.resume(bookID: book.id)
-                    openWindow(id: "player")
+                    openWindow(id: WindowID.player)
                 }
                 .buttonStyle(.pillPrimary)
                 TabSwitcher(selection: $tab)
@@ -96,8 +96,8 @@ struct BookDetailView: View {
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+            .clipShape(Theme.cardShape)
+            .overlay(Theme.cardShape
                 .strokeBorder(Theme.border.opacity(0.7), lineWidth: 1))
             .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
             .padding(.horizontal, 32)

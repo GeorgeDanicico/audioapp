@@ -12,7 +12,7 @@ struct AudioAppMain: App {
 
     var body: some Scene {
         // A single window: navigation and alerts live in the shared library model.
-        Window("Audiobooks", id: "library") {
+        Window("Audiobooks", id: WindowID.library) {
             RootView()
                 .environment(outputFolder)
                 .environment(library)
@@ -41,7 +41,7 @@ struct AudioAppMain: App {
             }
         }
 
-        Window("Player", id: "player") {
+        Window("Player", id: WindowID.player) {
             PlayerView()
                 .environment(outputFolder)
                 .environment(library)
@@ -70,7 +70,7 @@ private struct ImportCommand: View {
 
     var body: some View {
         Button("Import…") {
-            openWindow(id: "library")
+            openWindow(id: WindowID.library)
             library.showImportPanel()
         }
         .keyboardShortcut("o")
@@ -84,7 +84,7 @@ private struct SettingsCommand: View {
 
     var body: some View {
         Button("Settings…") {
-            openWindow(id: "library")
+            openWindow(id: WindowID.library)
             library.section = .settings
         }
         .keyboardShortcut(",")

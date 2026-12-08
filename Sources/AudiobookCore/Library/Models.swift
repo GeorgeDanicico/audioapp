@@ -1,9 +1,5 @@
 import Foundation
 
-// NOTE: SwiftData's @Model macro plugin is not available with Command Line Tools
-// only, so persistence uses plain Codable structs behind `LibraryStore`.
-// When building with full Xcode these can be swapped for @Model classes.
-
 public enum ChapterKind: String, Codable, Sendable, CaseIterable {
     case front, body, back
 }
@@ -33,9 +29,7 @@ public struct Chapter: Codable, Identifiable, Hashable, Sendable {
     public var startPage: Int { start.pageIndex }
     /// Zero-based, inclusive: the last page that holds a line of the chapter. When `end` is the top of a page,
     /// that page belongs to the next chapter. Never less than `startPage`.
-    public var endPage: Int {
-        max(start.pageIndex, end.lineIndex == 0 ? end.pageIndex - 1 : end.pageIndex)
-    }
+    public var endPage: Int { TextPosition.lastPage(start: start, end: end) }
 
     public var kind: ChapterKind {
         get { ChapterKind(rawValue: kindRaw) ?? .body }
@@ -133,31 +127,5 @@ public struct Chapter: Codable, Identifiable, Hashable, Sendable {
         try c.encodeIfPresent(audioFileName, forKey: .audioFileName)
         try c.encode(duration, forKey: .duration)
         try c.encodeIfPresent(voiceIdentifier, forKey: .voiceIdentifier)
-    }
-}
-
-public struct Book: Codable, Identifiable, Hashable, Sendable {
-    public var id: UUID
-    public var title: String
-    public var author: String
-    public var coverImageData: Data?
-    public var voiceIdentifier: String?
-    public var importedAt: Date
-    public var lastPlayedAt: Date?
-    public var chapterID: UUID?
-    public var sentenceIndex: Int
-    public var secondsIntoSentence: Double
-    /// Owned chapters (cascade: deleting a book deletes its chapters).
-    public var chapters: [Chapter]
-
-    public init(id: UUID = UUID(), title: String, author: String = "", coverImageData: Data? = nil,
-                voiceIdentifier: String? = nil, importedAt: Date = Date(), lastPlayedAt: Date? = nil,
-                chapterID: UUID? = nil, sentenceIndex: Int = 0, secondsIntoSentence: Double = 0,
-                chapters: [Chapter] = []) {
-        self.id = id; self.title = title; self.author = author
-        self.coverImageData = coverImageData; self.voiceIdentifier = voiceIdentifier
-        self.importedAt = importedAt; self.lastPlayedAt = lastPlayedAt
-        self.chapterID = chapterID; self.sentenceIndex = sentenceIndex
-        self.secondsIntoSentence = secondsIntoSentence; self.chapters = chapters
     }
 }

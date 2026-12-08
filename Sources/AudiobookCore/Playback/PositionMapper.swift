@@ -53,10 +53,7 @@ public enum PositionMapper {
 
     /// Reads `Books/<bookID>/timings/<chapterID>.json`; nil when missing or unreadable.
     public static func loadTimings(booksDirectory: URL, bookID: UUID, chapterID: UUID) -> ChapterTimings? {
-        let url = booksDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
-            .appendingPathComponent("timings", isDirectory: true)
-            .appendingPathComponent("\(chapterID.uuidString).json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(ChapterTimings.self, from: data)
+        JSONFile.readIfPresent(ChapterTimings.self,
+                               from: RenderStore(booksDirectory: booksDirectory).timingsURL(bookID, chapterID: chapterID))
     }
 }

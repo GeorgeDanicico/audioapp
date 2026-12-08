@@ -51,7 +51,7 @@ public struct BookImporter: Sendable {
         }
 
         let fm = FileManager.default
-        let folder = booksDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        let folder = booksDirectory.bookFolder(bookID)
         let finalURL = folder.appendingPathComponent("source.pdf")
         let tempURL = folder.appendingPathComponent("source.pdf.partial")
         do {
@@ -68,41 +68,32 @@ public struct BookImporter: Sendable {
     // MARK: - Extracted document
 
     public func documentURL(bookID: UUID) -> URL {
-        booksDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
-            .appendingPathComponent("document.json")
+        booksDirectory.bookFolder(bookID).appendingPathComponent("document.json")
     }
 
     /// Writes `Books/<id>/document.json` (compact JSON, atomic) so cleanup never has to re-extract.
     public func saveDocument(_ document: ExtractedDocument, bookID: UUID) throws {
-        let url = documentURL(bookID: bookID)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try JSONEncoder().encode(document).write(to: url, options: .atomic)
+        try JSONFile.write(document, to: documentURL(bookID: bookID))
     }
 
     public func loadDocument(bookID: UUID) throws -> ExtractedDocument {
-        try JSONDecoder().decode(ExtractedDocument.self, from: Data(contentsOf: documentURL(bookID: bookID)))
+        try JSONFile.read(ExtractedDocument.self, from: documentURL(bookID: bookID))
     }
 
     // MARK: - Layout and cleaned chapters
 
     public func layoutURL(bookID: UUID) -> URL {
-        booksDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
-            .appendingPathComponent("layout.json")
+        booksDirectory.bookFolder(bookID).appendingPathComponent("layout.json")
     }
 
     /// Writes `Books/<id>/layout.json` (atomic), next to document.json.
     public func saveLayout(_ layout: BookLayout, bookID: UUID) throws {
-        let url = layoutURL(bookID: bookID)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try JSONEncoder().encode(layout).write(to: url, options: .atomic)
+        try JSONFile.write(layout, to: layoutURL(bookID: bookID))
     }
 
     /// The saved layout, or nil when the book has none (imported before 1.3) or the file is unreadable.
     public func loadLayout(bookID: UUID) -> BookLayout? {
-        guard let data = try? Data(contentsOf: layoutURL(bookID: bookID)) else { return nil }
-        return try? JSONDecoder().decode(BookLayout.self, from: data)
+        JSONFile.readIfPresent(BookLayout.self, from: layoutURL(bookID: bookID))
     }
 
     /// The saved layout; books without one are profiled now and the result is saved for next time.
@@ -114,7 +105,7 @@ public struct BookImporter: Sendable {
     }
 
     public func cleanedChapterURL(bookID: UUID, chapterID: UUID) -> URL {
-        booksDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        booksDirectory.bookFolder(bookID)
             .appendingPathComponent("chapters", isDirectory: true)
             .appendingPathComponent("\(chapterID.uuidString).clean.json")
     }
@@ -136,18 +127,16 @@ public struct BookImporter: Sendable {
     /// Writes `Books/<id>/chapters/<chapterID>.clean.json` together with the range and key it was cleaned for.
     public func saveCleanedChapter(_ chapter: CleanedChapter, range: ChapterRange, bookID: UUID,
                                    key: String = BookImporter.cleanedCacheKey()) throws {
-        let url = cleanedChapterURL(bookID: bookID, chapterID: range.chapterID)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try JSONEncoder().encode(CleanedCacheFile(range: range, chapter: chapter, key: key)).write(to: url, options: .atomic)
+        try JSONFile.write(CleanedCacheFile(range: range, chapter: chapter, key: key),
+                           to: cleanedChapterURL(bookID: bookID, chapterID: range.chapterID))
     }
 
     /// The cached chapter, or nil when there is none, it is unreadable, or it was cleaned for a different
     /// range, cleanup version, options or title.
     public func loadCleanedChapter(bookID: UUID, range: ChapterRange,
                                    key: String = BookImporter.cleanedCacheKey()) -> CleanedChapter? {
-        guard let data = try? Data(contentsOf: cleanedChapterURL(bookID: bookID, chapterID: range.chapterID)),
-              let file = try? JSONDecoder().decode(CleanedCacheFile.self, from: data),
+        guard let file = JSONFile.readIfPresent(CleanedCacheFile.self,
+                                                from: cleanedChapterURL(bookID: bookID, chapterID: range.chapterID)),
               file.range == range, file.key == key else { return nil }
         return file.chapter
     }

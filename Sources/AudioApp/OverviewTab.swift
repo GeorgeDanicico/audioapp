@@ -3,7 +3,7 @@ import AudiobookCore
 
 struct OverviewTab: View {
     @Environment(LibraryModel.self) private var library
-    let book: AppBook
+    let book: LibraryBook
     @State private var isLookingUp = false
     @State private var lookupChanges: [String]?
 
