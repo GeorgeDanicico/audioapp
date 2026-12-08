@@ -1,39 +1,121 @@
 import Foundation
 
-/// Persistence abstraction for the library of books.
-public protocol LibraryStore: Sendable {
-    func loadBooks() async throws -> [Book]
-    func saveBooks(_ books: [Book]) async throws
+/// One imported book as the library lists it.
+public struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var sha256: String
+    public var originalFileName: String
+    public var metadata: BookMetadata
+    public var isbns: [String]
+    public var pageCount: Int
+    public var bodyFontSize: Double
+    /// Wall-clock time of the whole ingest (open, copy, extract, metadata, cover).
+    public var extractionSeconds: Double
+    public var importedAt: Date
+
+    public var displayAuthor: String { metadata.author ?? "Unknown author" }
+
+    public init(id: UUID, sha256: String, originalFileName: String, metadata: BookMetadata, isbns: [String],
+                pageCount: Int, bodyFontSize: Double, extractionSeconds: Double, importedAt: Date = Date()) {
+        self.id = id; self.sha256 = sha256; self.originalFileName = originalFileName
+        self.metadata = metadata; self.isbns = isbns; self.pageCount = pageCount
+        self.bodyFontSize = bodyFontSize; self.extractionSeconds = extractionSeconds; self.importedAt = importedAt
+    }
 }
 
-/// Stores the library as a single JSON file (default: Application Support/AudioApp/library.json).
-public actor JSONLibraryStore: LibraryStore {
-    private let fileURL: URL
+/// JSON persistence of the library inside Application Support: `AudioApp/dev-library.json` for the list, and per
+/// book (next to the stored PDF and the ingested `document.json`) `Books/<id>/dev-cover.png`.
+/// The `dev-` names come from the first builds and are kept so existing libraries keep loading.
+public struct LibraryStore: Sendable {
+    public let booksDirectory: URL
+    public let libraryURL: URL
 
-    public init(fileURL: URL? = nil) {
-        if let fileURL {
-            self.fileURL = fileURL
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            self.fileURL = base.appendingPathComponent("AudioApp", isDirectory: true)
-                .appendingPathComponent("library.json")
-        }
+    public init(booksDirectory: URL = BookImporter.defaultBooksDirectory()) {
+        self.booksDirectory = booksDirectory
+        libraryURL = booksDirectory.deletingLastPathComponent().appendingPathComponent("dev-library.json")
     }
 
-    public func loadBooks() throws -> [Book] {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
-        let data = try Data(contentsOf: fileURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode([Book].self, from: data)
-    }
+    public func folder(for id: UUID) -> URL { booksDirectory.bookFolder(id) }
+    public func pdfURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("source.pdf") }
+    public func coverURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("dev-cover.png") }
 
-    public func saveBooks(_ books: [Book]) throws {
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+    /// The document written by ingest (`BookImporter.saveDocument`).
+    private func documentURL(for id: UUID) -> URL { BookImporter(booksDirectory: booksDirectory).documentURL(bookID: id) }
+    /// A copy of the document that older builds wrote at import, and that the outline refresh rewrites; it wins
+    /// over `document.json` when present.
+    private func refreshedDocumentURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("dev-document.json") }
+    /// Marks that the stored document was extracted by a version that keeps bookmarks, so it need not be
+    /// re-extracted just to look for them.
+    private func outlineMarkerURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("dev-outline-checked") }
+
+    private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(books).write(to: fileURL, options: .atomic)
+        return encoder
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    // MARK: - Library list
+
+    public func loadBooks() throws -> [LibraryBook] {
+        guard FileManager.default.fileExists(atPath: libraryURL.path) else { return [] }
+        return try JSONFile.read([LibraryBook].self, from: libraryURL, decoder: Self.decoder)
+    }
+
+    public func saveBooks(_ books: [LibraryBook]) throws {
+        try JSONFile.write(books, to: libraryURL, encoder: Self.encoder)
+    }
+
+    /// Moves an unreadable library file aside so the next save does not overwrite it.
+    public func setAsideLibraryFile() throws -> URL {
+        let backup = libraryURL.deletingLastPathComponent()
+            .appendingPathComponent("dev-library-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        try FileManager.default.moveItem(at: libraryURL, to: backup)
+        return backup
+    }
+
+    // MARK: - Per-book files
+
+    /// Saves what the library keeps next to an ingested book (its document is already saved by ingest).
+    public func saveFiles(for id: UUID, coverPNG: Data?) throws {
+        try? Data().write(to: outlineMarkerURL(for: id))
+        try coverPNG?.write(to: coverURL(for: id), options: .atomic)
+    }
+
+    public func loadDocument(for id: UUID) throws -> ExtractedDocument {
+        let refreshed = refreshedDocumentURL(for: id)
+        let url = FileManager.default.fileExists(atPath: refreshed.path) ? refreshed : documentURL(for: id)
+        return try JSONFile.read(ExtractedDocument.self, from: url)
+    }
+
+    /// Loads the document for chapter detection. A book imported before `ExtractedDocument.outline` existed has
+    /// no bookmarks stored; its stored PDF is extracted again once (a few seconds for a big book), the new
+    /// document replaces the stored one, and a marker file prevents repeating this for books without bookmarks.
+    /// Any failure falls back to the stored document, which detection handles through the contents or chunks.
+    public func loadDocumentForDetection(for id: UUID) throws -> ExtractedDocument {
+        let stored = try loadDocument(for: id)
+        let marker = outlineMarkerURL(for: id)
+        let fm = FileManager.default
+        guard stored.outline == nil, !fm.fileExists(atPath: marker.path),
+              fm.fileExists(atPath: pdfURL(for: id).path) else { return stored }
+        try? Data().write(to: marker)
+        guard let pdf = try? PDFOpener().open(pdfURL(for: id)) else { return stored }
+        let fresh = LineExtractor().extract(pdf)
+        guard fresh.pages.count == stored.pages.count else { return stored }
+        try? JSONFile.write(fresh, to: refreshedDocumentURL(for: id))
+        return fresh
+    }
+
+    public func removeFiles(for id: UUID) throws {
+        let url = folder(for: id)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 }

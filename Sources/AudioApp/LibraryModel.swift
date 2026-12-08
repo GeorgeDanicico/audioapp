@@ -4,7 +4,7 @@ import OSLog
 import UniformTypeIdentifiers
 import AudiobookCore
 
-private let log = Logger(subsystem: "dev.audioapp.AudioApp", category: "library")
+private let log = Logger(category: "library")
 
 /// A message waiting to be shown to the user.
 struct LibraryAlert: Identifiable {
@@ -32,7 +32,7 @@ enum AppSection: Hashable {
 @MainActor
 @Observable
 final class LibraryModel {
-    private(set) var books: [AppBook] = []
+    private(set) var books: [LibraryBook] = []
     /// Page shown in the main window.
     var section: AppSection = .library
     /// Navigation path of the library page (book ids); the last one is shown.
@@ -42,7 +42,7 @@ final class LibraryModel {
     private(set) var waitingCount = 0
     private(set) var alerts: [LibraryAlert] = []
 
-    let store: AppLibraryStore
+    let store: LibraryStore
     /// Called (and awaited) before a removed book's files are deleted, so its render can be cancelled first.
     var onBookRemoved: (UUID) async -> Void = { _ in }
     /// Detection results, in memory only: detection is re-run once per launch and book.
@@ -56,12 +56,12 @@ final class LibraryModel {
     /// The last book document loaded for a detail page, so reopening it skips decoding the whole JSON again.
     @ObservationIgnored private var lastDocument: (id: UUID, document: ExtractedDocument)?
 
-    init(store: AppLibraryStore = AppLibraryStore()) {
+    init(store: LibraryStore = LibraryStore()) {
         self.store = store
         load()
     }
 
-    func book(_ id: UUID) -> AppBook? { books.first { $0.id == id } }
+    func book(_ id: UUID) -> LibraryBook? { books.first { $0.id == id } }
 
     /// Opens a book's detail page.
     func show(_ id: UUID) {
@@ -79,7 +79,7 @@ final class LibraryModel {
     /// Stable chapter ids for a detection result, computed once per book (one SHA-256 per chapter).
     func chapterIDs(for id: UUID, result: DetectionResult) -> [UUID] {
         if let ids = chapterIDCache[id], ids.count == result.chapters.count { return ids }
-        let ids = RenderModel.chapterIDs(bookID: id, result: result)
+        let ids = result.chapterIDs(bookID: id)
         chapterIDCache[id] = ids
         return ids
     }
@@ -140,27 +140,27 @@ final class LibraryModel {
         }
     }
 
-    private nonisolated static func ingest(_ url: URL, store: AppLibraryStore,
-                                           knownHashes: [String: UUID]) throws -> AppBook {
+    private nonisolated static func ingest(_ url: URL, store: LibraryStore,
+                                           knownHashes: [String: UUID]) throws -> LibraryBook {
         let started = ContinuousClock.now
         let ingested = try PDFIngestor(importer: BookImporter(booksDirectory: store.booksDirectory))
             .ingest(url, knownHashes: knownHashes)
         let elapsed = (ContinuousClock.now - started) / .seconds(1)
         let id = ingested.file.bookID
         do {
-            try store.saveFiles(for: id, document: ingested.document, coverPNG: ingested.coverPNG)
+            try store.saveFiles(for: id, coverPNG: ingested.coverPNG)
         } catch {
             try? store.removeFiles(for: id)
             throw error
         }
-        return AppBook(id: id, sha256: ingested.file.sha256, originalFileName: url.lastPathComponent,
-                       metadata: ingested.metadata, isbns: ingested.isbns,
-                       pageCount: ingested.document.pages.count,
-                       bodyFontSize: ingested.document.bodyFontSize,
-                       extractionSeconds: elapsed, importedAt: Date())
+        return LibraryBook(id: id, sha256: ingested.file.sha256, originalFileName: url.lastPathComponent,
+                           metadata: ingested.metadata, isbns: ingested.isbns,
+                           pageCount: ingested.document.pages.count,
+                           bodyFontSize: ingested.document.bodyFontSize,
+                           extractionSeconds: elapsed)
     }
 
-    private func finishImport(of url: URL, _ result: Result<AppBook, any Error>) {
+    private func finishImport(of url: URL, _ result: Result<LibraryBook, any Error>) {
         let name = url.lastPathComponent
         switch result {
         case .success(let book):

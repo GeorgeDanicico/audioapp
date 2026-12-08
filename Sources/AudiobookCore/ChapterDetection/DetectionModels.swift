@@ -63,6 +63,17 @@ public struct DetectedChapter: Codable, Sendable, Hashable {
         self.match = match; self.preview = preview
         self.wordCount = wordCount; self.estimatedSeconds = estimatedSeconds
     }
+
+    /// Zero-based, inclusive: the last page that holds a line of the chapter.
+    public var endPage: Int { TextPosition.lastPage(start: start, end: end) }
+}
+
+extension TextPosition {
+    /// Zero-based, inclusive last page of the lines in `[start, end)`. When `end` is the top of a page, that page
+    /// belongs to what follows. Never less than `start`'s page.
+    static func lastPage(start: TextPosition, end: TextPosition) -> Int {
+        max(start.pageIndex, end.lineIndex == 0 ? end.pageIndex - 1 : end.pageIndex)
+    }
 }
 
 /// What `ChapterDetector.detect` returns.

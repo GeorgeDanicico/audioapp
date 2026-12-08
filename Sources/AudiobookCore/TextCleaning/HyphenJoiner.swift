@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Synchronization
 
 /// Step 5: joins words hyphenated at a line or page end.
 ///
@@ -20,11 +21,10 @@ public struct HyphenJoiner: Sendable {
 
     private enum Decision: Sendable { case join, keep }
 
-    private final class Cache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var map: [String: Decision] = [:]
-        func get(_ k: String) -> Decision? { lock.lock(); defer { lock.unlock() }; return map[k] }
-        func set(_ k: String, _ v: Decision) { lock.lock(); defer { lock.unlock() }; map[k] = v }
+    private final class Cache: Sendable {
+        private let map = Mutex<[String: Decision]>([:])
+        func get(_ k: String) -> Decision? { map.withLock { $0[k] } }
+        func set(_ k: String, _ v: Decision) { map.withLock { $0[k] = v } }
     }
 
     private let isWord: WordCheck
@@ -93,19 +93,20 @@ public struct HyphenJoiner: Sendable {
 
 /// `NSSpellChecker` behind a lock (it is not documented as thread safe). Also used by ingest's drop-cap joining.
 enum SystemSpellChecker {
-    private static let lock = NSLock()
+    private static let lock = Mutex(())
 
     static func checker(language: String?) -> HyphenJoiner.WordCheck {
-        return { word in
-            lock.lock(); defer { lock.unlock() }
-            let sc = NSSpellChecker.shared
-            let wanted = language ?? "en"
-            let lang = sc.availableLanguages.first { $0 == wanted }
-                ?? sc.availableLanguages.first { $0.hasPrefix(wanted + "_") || $0.hasPrefix(wanted + "-") }
-                ?? sc.availableLanguages.first { $0.hasPrefix("en") }
-            let r = sc.checkSpelling(of: word, startingAt: 0, language: lang, wrap: false,
-                                     inSpellDocumentWithTag: 0, wordCount: nil)
-            return r.location == NSNotFound
-        }
+        { word in lock.withLock { _ in isWord(word, language: language) } }
+    }
+
+    private static func isWord(_ word: String, language: String?) -> Bool {
+        let sc = NSSpellChecker.shared
+        let wanted = language ?? "en"
+        let lang = sc.availableLanguages.first { $0 == wanted }
+            ?? sc.availableLanguages.first { $0.hasPrefix(wanted + "_") || $0.hasPrefix(wanted + "-") }
+            ?? sc.availableLanguages.first { $0.hasPrefix("en") }
+        let r = sc.checkSpelling(of: word, startingAt: 0, language: lang, wrap: false,
+                                 inSpellDocumentWithTag: 0, wordCount: nil)
+        return r.location == NSNotFound
     }
 }

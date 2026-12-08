@@ -50,7 +50,7 @@ struct RenderStore: Sendable {
     let booksDirectory: URL
 
     func bookDirectory(_ bookID: UUID) -> URL {
-        booksDirectory.appendingPathComponent(bookID.uuidString, isDirectory: true)
+        booksDirectory.bookFolder(bookID)
     }
 
     func renderDirectory(_ bookID: UUID) -> URL {
@@ -82,11 +82,11 @@ struct RenderStore: Sendable {
     // MARK: Plans
 
     func savePlan(_ saved: SavedRenderPlan) throws {
-        try write(saved, to: planURL(saved.plan.bookID))
+        try JSONFile.write(saved, to: planURL(saved.plan.bookID))
     }
 
     func loadPlan(_ bookID: UUID) -> SavedRenderPlan? {
-        read(SavedRenderPlan.self, from: planURL(bookID))
+        JSONFile.readIfPresent(SavedRenderPlan.self, from: planURL(bookID))
     }
 
     /// Every readable saved plan under `booksDirectory`, oldest first.
@@ -103,7 +103,7 @@ struct RenderStore: Sendable {
             try? FileManager.default.removeItem(at: url)
             return
         }
-        try createParent(of: url)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
     }
 
@@ -114,35 +114,19 @@ struct RenderStore: Sendable {
     // MARK: Chapter state
 
     func loadState(_ bookID: UUID, chapterID: UUID) -> ChapterRenderState? {
-        read(ChapterRenderState.self, from: stateURL(bookID, chapterID: chapterID))
+        JSONFile.readIfPresent(ChapterRenderState.self, from: stateURL(bookID, chapterID: chapterID))
     }
 
     func saveState(_ state: ChapterRenderState, bookID: UUID, chapterID: UUID) throws {
-        try write(state, to: stateURL(bookID, chapterID: chapterID))
+        try JSONFile.write(state, to: stateURL(bookID, chapterID: chapterID))
     }
 
     func saveTimings(_ timings: ChapterTimings, bookID: UUID) throws {
-        try write(timings, to: timingsURL(bookID, chapterID: timings.chapterID))
+        try JSONFile.write(timings, to: timingsURL(bookID, chapterID: timings.chapterID))
     }
 
     func removeCache(_ bookID: UUID, chapterID: UUID) {
         try? FileManager.default.removeItem(at: cacheDirectory(bookID, chapterID: chapterID))
-    }
-
-    // MARK: Helpers
-
-    private func write<T: Encodable>(_ value: T, to url: URL) throws {
-        try createParent(of: url)
-        try JSONEncoder().encode(value).write(to: url, options: .atomic)
-    }
-
-    private func read<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
-    }
-
-    private func createParent(of url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     }
 }
 

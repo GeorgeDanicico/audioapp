@@ -12,6 +12,8 @@ enum Theme {
     static let ink = Color(red: 0.231, green: 0.184, blue: 0.145)          // #3B2F25
     static let inkSecondary = Color(red: 0.478, green: 0.416, blue: 0.357) // #7A6A5B
     static let corner: CGFloat = 18
+    /// The rounded shape of cards and panels.
+    static let cardShape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
     static func title(_ size: CGFloat = 28) -> Font { .system(size: size, weight: .semibold, design: .serif) }
 }
@@ -108,8 +110,8 @@ extension View {
     func card(padding: CGFloat = 20) -> some View {
         self
             .padding(padding)
-            .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+            .background(Theme.cardShape.fill(Theme.surface))
+            .overlay(Theme.cardShape
                 .strokeBorder(Theme.border.opacity(0.7), lineWidth: 1))
             .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
     }
