@@ -31,6 +31,22 @@ struct AudioTuning: Codable, Equatable, Sendable {
     static let sampleRates: [Double] = [22050, 24000, 44100]
     static let bitRates: [Int] = [48000, 64000, 96000, 128000]
 
+    /// The bit rates the AAC encoder accepts at `sampleRate` (mono at 24 kHz and below tops out at 64 kbps).
+    static func bitRates(for sampleRate: Double) -> [Int] {
+        let usable = bitRates.filter { AudioEncoder.supportedBitRate($0, sampleRate: sampleRate) == $0 }
+        return usable.isEmpty ? [64000] : usable
+    }
+
+    /// The same tuning with a bit rate the encoder accepts at its sample rate: the highest offered one that
+    /// is not above the current one, else the lowest.
+    var withSupportedBitRate: AudioTuning {
+        let usable = Self.bitRates(for: sampleRate)
+        guard !usable.contains(bitRate) else { return self }
+        var fixed = self
+        fixed.bitRate = usable.last { $0 <= bitRate } ?? usable[0]
+        return fixed
+    }
+
     /// Render settings for a new audiobook with this tuning.
     func settings(voiceIdentifier: String?, speechRate: Float) -> RenderSettings {
         RenderSettings(voiceIdentifier: voiceIdentifier, speechRate: speechRate, headingPause: headingPause,

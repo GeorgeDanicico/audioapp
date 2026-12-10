@@ -63,6 +63,42 @@ public struct AudioEncoder: ChapterAssembling {
         return result
     }
 
+    // MARK: Bit rate
+
+    /// Bit-rate ranges Apple's AAC encoder accepts for mono audio at `sampleRate`, as it reports them.
+    /// Empty when it cannot be asked. Mono at 24 kHz and below tops out at 64 kbps; 44.1 kHz goes to 256 kbps.
+    public static func bitRateRanges(sampleRate: Double) -> [ClosedRange<Int>] {
+        var input = AudioStreamBasicDescription(
+            mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4,
+            mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+        var output = AudioStreamBasicDescription(
+            mSampleRate: sampleRate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0,
+            mFramesPerPacket: 1024, mBytesPerFrame: 0, mChannelsPerFrame: 1, mBitsPerChannel: 0, mReserved: 0)
+        var converter: AudioConverterRef?
+        guard sampleRate > 0, AudioConverterNew(&input, &output, &converter) == noErr, let converter else { return [] }
+        defer { AudioConverterDispose(converter) }
+        var size: UInt32 = 0
+        guard AudioConverterGetPropertyInfo(converter, kAudioConverterApplicableEncodeBitRates, &size, nil) == noErr,
+              size > 0 else { return [] }
+        var values = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+        guard AudioConverterGetProperty(converter, kAudioConverterApplicableEncodeBitRates, &size, &values) == noErr
+        else { return [] }
+        return values.compactMap { v in
+            let low = Int(v.mMinimum), high = Int(v.mMaximum)
+            return low <= high ? low...high : nil
+        }
+    }
+
+    /// `requested`, or the nearest bit rate the encoder accepts at `sampleRate` (the requested one when the
+    /// encoder cannot be asked).
+    public static func supportedBitRate(_ requested: Int, sampleRate: Double) -> Int {
+        let ranges = bitRateRanges(sampleRate: sampleRate)
+        guard !ranges.isEmpty else { return requested }
+        let candidates = ranges.map { min(max(requested, $0.lowerBound), $0.upperBound) }
+        return candidates.min { abs($0 - requested) < abs($1 - requested) } ?? requested
+    }
+
     // MARK: Audio
 
     private static func writeAudio(parts: [AssemblyPart], settings: RenderSettings,
@@ -76,7 +112,7 @@ public struct AudioEncoder: ChapterAssembling {
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: rate,
             AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: settings.bitRate,
+            AVEncoderBitRateKey: supportedBitRate(settings.bitRate, sampleRate: rate),
         ]
         let out = try AVAudioFile(forWriting: url, settings: aac, commonFormat: .pcmFormatFloat32,
                                   interleaved: false)

@@ -140,6 +140,31 @@ struct SilenceAndLoudnessTests {
         #expect(abs(20 * log10(Double(limited)) - AudioEncoder.maxGainChange) < 0.01)
     }
 
+    @Test func bitRateIsMovedToOneTheEncoderAccepts() {
+        // Mono AAC at 24 kHz and below tops out at 64 kbps; 44.1 kHz allows more.
+        #expect(AudioEncoder.supportedBitRate(96000, sampleRate: 24000) == 64000)
+        #expect(AudioEncoder.supportedBitRate(128000, sampleRate: 22050) == 64000)
+        #expect(AudioEncoder.supportedBitRate(64000, sampleRate: 24000) == 64000)
+        #expect(AudioEncoder.supportedBitRate(96000, sampleRate: 44100) == 96000)
+    }
+
+    /// Every sample-rate and bit-rate pair the settings can hold writes a chapter (24 kHz + 96 kbps used to fail
+    /// with '!dat').
+    @Test(arguments: [22050.0, 24000, 44100], [48000, 64000, 96000, 128000])
+    func everySettingsComboEncodes(sampleRate: Double, bitRate: Int) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let part = try caf("a.caf", seconds: 0.5, rate: 22050)
+        let out = folder.appendingPathComponent("out.m4a")
+        let settings = RenderSettings(sampleRate: sampleRate, bitRate: bitRate, pitchMultiplier: 0.95,
+                                      trimSilence: true, normalizeLoudness: true)
+        let result = try await AudioEncoder().assemble(
+            parts: [AssemblyPart(fileURL: part, silenceBefore: 0)],
+            metadata: ChapterAudioMetadata(title: "T", bookTitle: "B", author: nil, trackNumber: 1, trackCount: 1),
+            settings: settings, to: out)
+        #expect(abs(result.duration - 0.5) < 0.01)
+        #expect(try AVAudioFile(forReading: out).fileFormat.sampleRate == sampleRate)
+    }
+
     @Test func assemblyAddsTailSilenceAndNormalizes() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let part = try caf("a.caf", seconds: 1, amplitude: 0.3)
