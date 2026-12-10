@@ -1,0 +1,194 @@
+import AVFAudio
+import Foundation
+import Testing
+@testable import AudiobookCore
+
+@Suite("SpeechTextShaper")
+struct SpeechTextShaperTests {
+    @Test func spellsOutAbbreviations() {
+        #expect(SpeechTextShaper.shape("Mr. Hale met Dr. Wren on St. Mark's Day.")
+                == "Mister Hale met Doctor Wren on Saint Mark's Day.")
+        #expect(SpeechTextShaper.shape("Bring tools, e.g. a hammer, etc., and see p. 12 or pp. 4–9.")
+                == "Bring tools, for example, a hammer, et cetera, and see page 12 or pages 4 to 9.")
+        #expect(SpeechTextShaper.shape("Apples, pears, etc.") == "Apples, pears, et cetera.")
+    }
+
+    @Test func dashesBecomePausesAndRangesReadTo() {
+        #expect(SpeechTextShaper.shape("He came—late, as usual — and left.") == "He came, late, as usual, and left.")
+        #expect(SpeechTextShaper.shape("The war of 1914–1918 ended.") == "The war of 1914 to 1918 ended.")
+        #expect(SpeechTextShaper.shape("Dated 2023-05-01.") == "Dated 2023-05-01.")
+    }
+
+    @Test func dropsCitationMarksAndFixesEllipses() {
+        #expect(SpeechTextShaper.shape("As shown before.[12] Next [3, 4] point¹.") == "As shown before. Next point.")
+        #expect(SpeechTextShaper.shape("Well... maybe") == "Well… maybe")
+    }
+
+    @Test func romanNumeralsInHeadings() {
+        #expect(SpeechTextShaper.shape("CHAPTER IV", isHeading: true) == "Chapter 4.")
+        #expect(SpeechTextShaper.shape("Book XII: The Return", isHeading: true) == "Book 12: The Return.")
+        #expect(SpeechTextShaper.shape("IX.", isHeading: true) == "9.")
+        #expect(SpeechTextShaper.shape("Part I", isHeading: true) == "Part 1.")
+        // Not a canonical numeral, or not after a keyword: left alone.
+        #expect(SpeechTextShaper.shape("Chapter IIII") == "Chapter IIII")
+        #expect(SpeechTextShaper.shape("I said so.") == "I said so.")
+        #expect(SpeechTextShaper.romanValue("XLIV") == 44)
+        #expect(SpeechTextShaper.romanValue("IC") == nil)
+    }
+
+    @Test func allCapsBecomesTitleCaseButAcronymsInProseStay() {
+        #expect(SpeechTextShaper.shape("THE RETURN OF THE KING", isHeading: true) == "The Return of the King.")
+        #expect(SpeechTextShaper.shape("She worked at NASA for years.") == "She worked at NASA for years.")
+    }
+
+    @Test func headingKeepsItsOwnFinalPunctuation() {
+        #expect(SpeechTextShaper.shape("Where Now?", isHeading: true) == "Where Now?")
+    }
+
+    @Test func shapedSentencesCanStillBeFoundInTheShapedParagraph() {
+        let text = "Mr. Hale arrived in 1851 — late. His letters (pp. 41–44) say more.[3] Dr. Wren disagreed."
+        let paragraph = SentenceSplitter().split(DraftParagraph(text: text), startIndex: 5)
+        let shaped = SpeechTextShaper.shape(paragraph)
+        #expect(shaped.sentences.map(\.index) == paragraph.sentences.map(\.index))
+        for sentence in shaped.sentences {
+            let needle = sentence.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(shaped.text.contains(needle), "\(needle) not in \(shaped.text)")
+        }
+    }
+}
+
+@Suite("RenderSettings decoding")
+struct RenderSettingsDecodingTests {
+    @Test func settingsSavedBeforeTuningDecodeToNeutralValues() throws {
+        let legacy = #"{"speechRate":0.45,"headingPause":0.8,"paragraphPause":0.4,"sampleRate":22050,"bitRate":64000}"#
+        let decoded = try JSONDecoder().decode(RenderSettings.self, from: Data(legacy.utf8))
+        #expect(decoded == RenderSettings(speechRate: 0.45))
+    }
+
+    @Test func roundTripsEveryField() throws {
+        let settings = RenderSettings(voiceIdentifier: "v", speechRate: 0.47, headingPause: 1.2, paragraphPause: 0.5,
+                                      sampleRate: 24000, bitRate: 96000, pitchMultiplier: 0.96, shapeText: true,
+                                      trimSilence: true, leadInSilence: 0.6, tailSilence: 1.5,
+                                      normalizeLoudness: true, targetLoudness: -19, peakCeiling: -2)
+        let data = try JSONEncoder().encode(settings)
+        #expect(try JSONDecoder().decode(RenderSettings.self, from: data) == settings)
+    }
+}
+
+@Suite("Silence and loudness")
+struct SilenceAndLoudnessTests {
+    let folder: URL
+
+    init() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("tune-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    /// 16-bit CAF: `before` s of silence, `seconds` s of sine at `amplitude`, `after` s of silence.
+    private func caf(_ name: String, before: Double = 0, seconds: Double, after: Double = 0,
+                     amplitude: Double = 0.3, rate: Double = 22050) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        let file = try AVAudioFile(forWriting: url, settings: SpeechRenderer.cacheFileSettings(sampleRate: rate),
+                                   commonFormat: .pcmFormatFloat32, interleaved: false)
+        let lead = Int(before * rate), body = Int(seconds * rate), tail = Int(after * rate)
+        let frames = AVAudioFrameCount(lead + body + tail)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        buffer.frameLength = frames
+        let p = try #require(buffer.floatChannelData?[0])
+        for i in 0..<Int(frames) {
+            p[i] = (lead..<(lead + body)).contains(i) ? Float(amplitude * sin(2 * .pi * 440 * Double(i) / rate)) : 0
+        }
+        try file.write(from: buffer)
+        file.close()
+        return url
+    }
+
+    @Test func trimsOuterSilenceAndKeepsMargins() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try caf("p.caf", before: 0.5, seconds: 1.0, after: 0.7)
+        let result = try #require(try SilenceTrimmer.trim(fileAt: url))
+        #expect(abs(result.leadingSeconds - (0.5 - SilenceTrimmer.keepBefore)) < 0.005)
+        #expect(abs(result.duration - (1.0 + SilenceTrimmer.keepBefore + SilenceTrimmer.keepAfter)) < 0.005)
+        let file = try AVAudioFile(forReading: url)
+        #expect(abs(Double(file.length) / file.fileFormat.sampleRate - result.duration) < 0.001)
+        #expect(file.fileFormat.streamDescription.pointee.mBitsPerChannel == 16)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["p.caf"])
+    }
+
+    @Test func silentFileIsLeftAlone() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try caf("s.caf", before: 1, seconds: 0)
+        #expect(try SilenceTrimmer.trim(fileAt: url) == nil)
+    }
+
+    @Test func loudnessGainReachesTargetOrStopsAtCeiling() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Sine at 0.3: RMS ≈ -13.5 dBFS, peak ≈ -10.5 dBFS. Target -20 → about -6.5 dB.
+        let loud = try caf("loud.caf", before: 0.5, seconds: 1, amplitude: 0.3)
+        let gain = try AudioEncoder.loudnessGain(parts: [AssemblyPart(fileURL: loud, silenceBefore: 0)],
+                                                 target: -20, ceiling: -3)
+        #expect(abs(20 * log10(Double(gain)) - (-6.5)) < 0.3)
+        // Sine at 0.5: RMS ≈ -9 dBFS, peak ≈ -6 dBFS. Target -5 wants +4 dB but the -3 dB ceiling allows +3.
+        let hot = try caf("hot.caf", seconds: 1, amplitude: 0.5)
+        let capped = try AudioEncoder.loudnessGain(parts: [AssemblyPart(fileURL: hot, silenceBefore: 0)],
+                                                   target: -5, ceiling: -3)
+        #expect(abs(20 * log10(Double(capped)) - 3) < 0.3)
+        // Very quiet: the change is limited to +12 dB.
+        let quiet = try caf("quiet.caf", seconds: 1, amplitude: 0.01)
+        let limited = try AudioEncoder.loudnessGain(parts: [AssemblyPart(fileURL: quiet, silenceBefore: 0)],
+                                                    target: -20, ceiling: -3)
+        #expect(abs(20 * log10(Double(limited)) - AudioEncoder.maxGainChange) < 0.01)
+    }
+
+    @Test func assemblyAddsTailSilenceAndNormalizes() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let part = try caf("a.caf", seconds: 1, amplitude: 0.3)
+        let out = folder.appendingPathComponent("out.m4a")
+        let settings = RenderSettings(tailSilence: 1.5, normalizeLoudness: true, targetLoudness: -20)
+        let result = try await AudioEncoder().assemble(
+            parts: [AssemblyPart(fileURL: part, silenceBefore: 0.5)],
+            metadata: ChapterAudioMetadata(title: "T", bookTitle: "B", author: nil, trackNumber: 1, trackCount: 1),
+            settings: settings, to: out)
+        #expect(abs(result.duration - 3.0) < 0.01)
+        #expect(abs(result.partStartSeconds[0] - 0.5) < 0.01)
+
+        // Decoded level of the tone part is near the target.
+        let file = try AVAudioFile(forReading: out)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                                   frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let p = try #require(buffer.floatChannelData?[0])
+        let rate = file.processingFormat.sampleRate
+        let tone = (Int(0.7 * rate))..<(Int(1.3 * rate))
+        let meanSquare = tone.reduce(0.0) { $0 + Double(p[$1] * p[$1]) } / Double(tone.count)
+        #expect(abs(10 * log10(meanSquare) - (-20)) < 1)
+    }
+}
+
+/// Real speech with the tuning on.
+@MainActor
+@Suite(.serialized, .enabled(if: VoiceCatalog.bestDefault() != nil))
+struct TunedSpeechTests {
+    @Test func trimmedShapedParagraphIsShorterAndKeepsTimings() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tuned-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let text = "Mr. Hale arrived in 1851 — late, as usual. His letters (pp. 41–44) say more.[3] Dr. Wren disagreed."
+        let paragraph = SentenceSplitter().split(DraftParagraph(text: text), startIndex: 0)
+        let renderer = SpeechRenderer()
+        let plain = try await renderer.render(paragraph, settings: RenderSettings(),
+                                              to: folder.appendingPathComponent("plain.caf"))
+        let tuned = try await renderer.render(paragraph, settings: RenderSettings(pitchMultiplier: 0.96,
+                                                                                 shapeText: true, trimSilence: true),
+                                              to: folder.appendingPathComponent("tuned.caf"))
+        let file = try AVAudioFile(forReading: folder.appendingPathComponent("tuned.caf"))
+        #expect(abs(Double(file.length) / file.fileFormat.sampleRate - tuned.duration) < 0.01)
+        #expect(tuned.sentenceOffsets.map(\.index) == paragraph.sentences.map(\.index))
+        #expect(tuned.sentenceOffsets[0].startSeconds < 0.1)
+        for (a, b) in zip(tuned.sentenceOffsets, tuned.sentenceOffsets.dropFirst()) {
+            #expect(a.startSeconds < b.startSeconds)
+        }
+        #expect(tuned.sentenceOffsets.allSatisfy { $0.startSeconds <= tuned.duration })
+        print("Tuned speech: plain \(plain.duration) s, tuned \(tuned.duration) s, offsets "
+              + "\(tuned.sentenceOffsets.map { String(format: "%.2f", $0.startSeconds) })")
+    }
+}

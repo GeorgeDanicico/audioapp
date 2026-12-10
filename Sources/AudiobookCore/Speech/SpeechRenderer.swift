@@ -47,10 +47,16 @@ public final class SpeechRenderer: ParagraphSynthesizing {
 
     private func renderNow(_ paragraph: CleanedParagraph, settings: RenderSettings,
                            to fileURL: URL) async throws -> ParagraphAudio {
-        let text = paragraph.text
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !paragraph.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RenderError.speechFailed("The paragraph has no text.")
         }
+        // What is actually spoken. Sentence timing below uses the same shaped sentences, so it still lines up.
+        var spoken = paragraph
+        if settings.shapeText {
+            let shaped = SpeechTextShaper.shape(paragraph)
+            if !shaped.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { spoken = shaped }
+        }
+        let text = spoken.text
         guard let info = VoiceCatalog.resolve(settings.voiceIdentifier),
               let voice = AVSpeechSynthesisVoice(identifier: info.identifier) else { throw RenderError.noVoice }
         guard settings.sampleRate > 0,
@@ -77,6 +83,7 @@ public final class SpeechRenderer: ParagraphSynthesizing {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = settings.speechRate
+        utterance.pitchMultiplier = min(max(settings.pitchMultiplier, 0.5), 2)
         let collector = UtteranceCollector(file: file, outputFormat: outputFormat)
         let (onBuffer, onMarkers) = UtteranceCollector.callbacks(for: collector)
         let words = text.split(whereSeparator: { $0.isWhitespace }).count
@@ -114,9 +121,22 @@ public final class SpeechRenderer: ParagraphSynthesizing {
         if let error = result.error { throw RenderError.encodingFailed(error.localizedDescription) }
         guard result.framesWritten > 0 else { throw RenderError.speechFailed("The voice produced no audio.") }
 
-        let duration = Double(result.framesWritten) / settings.sampleRate
-        let offsets = Self.sentenceOffsets(text: text, sentences: paragraph.sentences,
+        var duration = Double(result.framesWritten) / settings.sampleRate
+        var offsets = Self.sentenceOffsets(text: text, sentences: spoken.sentences,
                                            wordMarkers: result.wordMarkers, duration: duration)
+        do {
+            if settings.trimSilence, let trim = try SilenceTrimmer.trim(fileAt: tempURL) {
+                duration = trim.duration
+                offsets = offsets.map {
+                    SentenceTiming(index: $0.index,
+                                   startSeconds: min(max($0.startSeconds - trim.leadingSeconds, 0), duration))
+                }
+            }
+        } catch let error as RenderError {
+            throw error
+        } catch {
+            throw RenderError.encodingFailed(error.localizedDescription)
+        }
         do {
             if fm.fileExists(atPath: fileURL.path) {
                 _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)

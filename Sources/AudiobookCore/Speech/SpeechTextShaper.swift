@@ -1,0 +1,176 @@
+import Foundation
+
+/// Rewrites a paragraph for the ear just before it is spoken. The stored, displayed text is never changed.
+///
+/// Rules, in order: citation marks are dropped; `&` becomes "and"; common abbreviations are spelled out;
+/// number ranges ("1914–1918") read "to"; dashes become a comma pause; "..." becomes an ellipsis; Roman
+/// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits; an all-caps
+/// paragraph becomes title case (so it is not spelled out); a heading gets a final period so it is said
+/// with a falling, finished tone.
+///
+/// Sentences are shaped with the same rules (and the paragraph's caps decision), so each shaped sentence can
+/// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
+/// so chapters rendered with older rules are rendered again.
+public enum SpeechTextShaper {
+    public static let version = 1
+
+    /// The paragraph with its text and sentences shaped; sentence indexes are kept.
+    public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
+        let caps = isMostlyUppercase(paragraph.text)
+        var out = paragraph
+        out.text = shape(paragraph.text, isHeading: paragraph.isHeading, caps: caps)
+        out.sentences = paragraph.sentences.map { sentence in
+            var s = sentence
+            s.text = shape(sentence.text, isHeading: false, caps: caps)
+            return s
+        }
+        return out
+    }
+
+    /// One piece of text. `caps` nil decides from the text itself.
+    public static func shape(_ text: String, isHeading: Bool = false, caps: Bool? = nil) -> String {
+        var s = text
+        for rule in rules { s = rule.apply(s) }
+        s = romanAfterKeywords(s)
+        if isHeading, let whole = romanHeading(s) { s = whole }
+        if caps ?? isMostlyUppercase(text) { s = titleCase(s) }
+        s = tidy(s)
+        if isHeading, let last = s.last, !".!?…:;".contains(last) { s += "." }
+        return s
+    }
+
+    // MARK: - Rules
+
+    private struct Rule {
+        let regex: NSRegularExpression
+        let template: String
+        init(_ pattern: String, _ template: String, options: NSRegularExpression.Options = []) {
+            // The patterns are constants: a failure here is a programming error caught by the tests.
+            regex = try! NSRegularExpression(pattern: pattern, options: options)
+            self.template = template
+        }
+        func apply(_ s: String) -> String {
+            regex.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
+        }
+    }
+
+    private static let rules: [Rule] = [
+        // Citation and footnote marks: [12], [3, 4], [5–7], superscript digits.
+        Rule(#"\s?\[\d+(?:\s*[,–-]\s*\d+)*\]"#, ""),
+        // A mark the sentence splitter cut in two ("more.[" | "3] Next").
+        Rule(#"\s?\[[\d,\s–-]*$"#, ""),
+        Rule(#"^\s*\d+(?:\s*[,–-]\s*\d+)*\]\s*"#, ""),
+        Rule("[⁰¹²³⁴⁵⁶⁷⁸⁹]+", ""),
+        Rule(#"\s*&\s*"#, " and "),
+        // Abbreviations.
+        Rule(#"\bMr\.(?=\s)"#, "Mister"),
+        Rule(#"\bMrs\.(?=\s)"#, "Missus"),
+        Rule(#"\bDr\.(?=\s+\p{Lu})"#, "Doctor"),
+        Rule(#"\bProf\.(?=\s+\p{Lu})"#, "Professor"),
+        Rule(#"\bSt\.(?=\s+\p{Lu})"#, "Saint"),
+        Rule(#"\be\.\s?g\.,?"#, "for example,", options: .caseInsensitive),
+        Rule(#"\bi\.\s?e\.,?"#, "that is,", options: .caseInsensitive),
+        Rule(#"\betc\.(?=\s*[,;:)])"#, "et cetera"),
+        Rule(#"\betc\."#, "et cetera."),
+        Rule(#"\bvs\."#, "versus"),
+        Rule(#"\bcf\."#, "compare"),
+        Rule(#"\bpp\.\s*(?=\d)"#, "pages "),
+        Rule(#"\bp\.\s*(?=\d)"#, "page "),
+        Rule(#"\b[Vv]ol\.\s*(?=[\dIVXLC])"#, "volume "),
+        Rule(#"\b[Cc]h\.\s*(?=\d)"#, "chapter "),
+        Rule(#"\bNo\.\s*(?=\d)"#, "number "),
+        Rule(#"\bca\.\s*(?=\d)"#, "circa "),
+        // Ranges before dashes, so "1914–1918" reads "1914 to 1918".
+        // En dash only: hyphens between digits are often dates or codes ("2023-05-01").
+        Rule(#"(\d)\s*–\s*(\d)"#, "$1 to $2"),
+        // Dashes as a short pause.
+        Rule(#"\s*(?:—|―|--)\s*"#, ", "),
+        Rule(#"\s+–\s+"#, ", "),
+        Rule(#"\.\s?\.\s?\."#, "…"),
+    ]
+
+    private static let keywordRoman = try! NSRegularExpression(
+        pattern: #"\b((?i:chapter|book|part|volume|section|act|scene|canto|letter|appendix|lecture|essay))(\s+)([IVXLCDM]+)\b"#)
+
+    private static func romanAfterKeywords(_ s: String) -> String {
+        let ns = s as NSString
+        var result = s
+        // Replace from the end so earlier ranges stay valid.
+        for match in keywordRoman.matches(in: s, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let numeral = ns.substring(with: match.range(at: 3))
+            guard let value = romanValue(numeral) else { continue }
+            let replacement = ns.substring(with: match.range(at: 1)) + ns.substring(with: match.range(at: 2)) + "\(value)"
+            result = (result as NSString).replacingCharacters(in: match.range, with: replacement)
+        }
+        return result
+    }
+
+    /// "IV" or "IV." alone (a numbered heading) → "4".
+    private static func romanHeading(_ s: String) -> String? {
+        var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasSuffix(".") { t.removeLast() }
+        return romanValue(t).map { "\($0)" }
+    }
+
+    /// Value of a canonical uppercase Roman numeral (1...3999), else nil.
+    static func romanValue(_ s: String) -> Int? {
+        let values: [Character: Int] = ["I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000]
+        guard !s.isEmpty, s.count <= 15 else { return nil }
+        var total = 0
+        let digits = s.compactMap { values[$0] }
+        guard digits.count == s.count else { return nil }
+        for (i, v) in digits.enumerated() {
+            if i + 1 < digits.count, v < digits[i + 1] { total -= v } else { total += v }
+        }
+        guard (1...3999).contains(total), romanString(total) == s else { return nil }
+        return total
+    }
+
+    private static func romanString(_ n: Int) -> String {
+        let table: [(Int, String)] = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+                                      (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+        var n = n, out = ""
+        for (value, symbol) in table { while n >= value { out += symbol; n -= value } }
+        return out
+    }
+
+    // MARK: - Case
+
+    /// At least 4 cased letters and 80% of them uppercase.
+    static func isMostlyUppercase(_ s: String) -> Bool {
+        var upper = 0, lower = 0
+        for ch in s where ch.isLetter && ch.isCased {
+            if ch.isUppercase { upper += 1 } else { lower += 1 }
+        }
+        return upper + lower >= 4 && Double(upper) >= 0.8 * Double(upper + lower)
+    }
+
+    private static let minorWords: Set<String> = ["a", "an", "the", "and", "or", "of", "in", "on", "to", "for",
+                                                   "at", "by", "with", "from"]
+
+    private static func titleCase(_ s: String) -> String {
+        var first = true
+        return s.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
+            let lower = word.lowercased()
+            defer { if word.contains(where: \.isLetter) { first = false } }
+            if !first, minorWords.contains(lower) { return lower }
+            return lower.prefix(1).uppercased() + lower.dropFirst()
+        }.joined(separator: " ")
+    }
+
+    // MARK: - Tidy
+
+    private static let tidyRules: [Rule] = [
+        Rule(#"\s+"#, " "),
+        Rule(#"\s+([,.;:!?…])"#, "$1"),
+        Rule(#",(?:\s*,)+"#, ","),
+        Rule(#",\s*([.;:!?…])"#, "$1"),
+        Rule(#"^[\s,;:]+"#, ""),
+    ]
+
+    private static func tidy(_ s: String) -> String {
+        var s = s
+        for rule in tidyRules { s = rule.apply(s) }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

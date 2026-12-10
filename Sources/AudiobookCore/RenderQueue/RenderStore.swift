@@ -20,6 +20,31 @@ struct ChapterRenderKey: Codable, Sendable, Hashable {
     var cleanerVersion: Int
     /// The voice `settings.voiceIdentifier` resolved to when the key was made ("" when none was found).
     var voice: String
+    /// `SpeechTextShaper.version` when `settings.shapeText` is on, else 0 (also in keys saved before it existed).
+    var shaperVersion: Int = 0
+
+    init(settings: RenderSettings, range: ChapterRange, title: String, trackNumber: Int, trackCount: Int,
+         cleanerVersion: Int, voice: String, shaperVersion: Int = 0) {
+        self.settings = settings; self.range = range; self.title = title
+        self.trackNumber = trackNumber; self.trackCount = trackCount
+        self.cleanerVersion = cleanerVersion; self.voice = voice; self.shaperVersion = shaperVersion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case settings, range, title, trackNumber, trackCount, cleanerVersion, voice, shaperVersion
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        settings = try c.decode(RenderSettings.self, forKey: .settings)
+        range = try c.decode(ChapterRange.self, forKey: .range)
+        title = try c.decode(String.self, forKey: .title)
+        trackNumber = try c.decode(Int.self, forKey: .trackNumber)
+        trackCount = try c.decode(Int.self, forKey: .trackCount)
+        cleanerVersion = try c.decode(Int.self, forKey: .cleanerVersion)
+        voice = try c.decode(String.self, forKey: .voice)
+        shaperVersion = try c.decodeIfPresent(Int.self, forKey: .shaperVersion) ?? 0
+    }
 }
 
 /// A finished chapter file.

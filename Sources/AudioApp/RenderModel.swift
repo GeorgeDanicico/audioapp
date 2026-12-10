@@ -30,6 +30,7 @@ final class RenderModel {
     private enum Keys {
         static let voice = "speechVoiceIdentifier"
         static let rate = "speechRate"
+        static let tuning = "audioTuning"
     }
     static let rateRange: ClosedRange<Float> = 0.4...0.6
 
@@ -42,6 +43,15 @@ final class RenderModel {
     }
     var speechRate: Float {
         didSet { UserDefaults.standard.set(speechRate, forKey: Keys.rate) }
+    }
+    /// Advanced audio settings for new audiobooks.
+    var tuning: AudioTuning {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(tuning), forKey: Keys.tuning) }
+    }
+
+    /// The settings a new audiobook gets right now.
+    var currentSettings: RenderSettings {
+        tuning.settings(voiceIdentifier: voiceIdentifier, speechRate: speechRate)
     }
 
     @ObservationIgnored private let store: LibraryStore
@@ -57,6 +67,8 @@ final class RenderModel {
         voiceIdentifier = defaults.string(forKey: Keys.voice)
         let saved = defaults.object(forKey: Keys.rate) as? Float
         speechRate = min(max(saved ?? 0.5, Self.rateRange.lowerBound), Self.rateRange.upperBound)
+        tuning = defaults.data(forKey: Keys.tuning).flatMap { try? JSONDecoder().decode(AudioTuning.self, from: $0) }
+            ?? .recommended
         let box = outputBox
         queue = RenderQueue(booksDirectory: store.booksDirectory,
                             outputDirectory: { box.value },
@@ -180,7 +192,7 @@ final class RenderModel {
             return chapter
         }
         guard !chapters.isEmpty else { return }
-        let settings = RenderSettings(voiceIdentifier: voiceIdentifier, speechRate: speechRate)
+        let settings = currentSettings
         let plan = BookRenderPlan(bookID: book.id, bookTitle: book.metadata.title, author: book.metadata.author,
                                   chapters: chapters, settings: settings)
         let cover = try? Data(contentsOf: store.coverURL(for: book.id))
