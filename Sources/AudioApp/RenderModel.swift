@@ -46,7 +46,12 @@ final class RenderModel {
     }
     /// Advanced audio settings for new audiobooks.
     var tuning: AudioTuning {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(tuning), forKey: Keys.tuning) }
+        didSet {
+            // A sample rate the bit rate does not fit (e.g. 24 kHz with 96 kbps) moves the bit rate down.
+            let fixed = tuning.withSupportedBitRate
+            if fixed != tuning { tuning = fixed }  // no recursion: setting inside didSet does not call it again
+            UserDefaults.standard.set(try? JSONEncoder().encode(tuning), forKey: Keys.tuning)
+        }
     }
 
     /// The settings a new audiobook gets right now.
@@ -67,8 +72,8 @@ final class RenderModel {
         voiceIdentifier = defaults.string(forKey: Keys.voice)
         let saved = defaults.object(forKey: Keys.rate) as? Float
         speechRate = min(max(saved ?? 0.5, Self.rateRange.lowerBound), Self.rateRange.upperBound)
-        tuning = defaults.data(forKey: Keys.tuning).flatMap { try? JSONDecoder().decode(AudioTuning.self, from: $0) }
-            ?? .recommended
+        tuning = (defaults.data(forKey: Keys.tuning).flatMap { try? JSONDecoder().decode(AudioTuning.self, from: $0) }
+            ?? .recommended).withSupportedBitRate
         let box = outputBox
         queue = RenderQueue(booksDirectory: store.booksDirectory,
                             outputDirectory: { box.value },

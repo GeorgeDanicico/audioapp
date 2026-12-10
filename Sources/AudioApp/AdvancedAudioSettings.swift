@@ -62,13 +62,13 @@ struct AdvancedAudioSection: View {
                     Text("Bit rate").font(.system(size: 14, weight: .semibold))
                     Spacer()
                     Picker("Bit rate", selection: $render.tuning.bitRate) {
-                        ForEach(AudioTuning.bitRates, id: \.self) { rate in
+                        ForEach(AudioTuning.bitRates(for: render.tuning.sampleRate), id: \.self) { rate in
                             Text("\(rate / 1000) kbps").tag(rate)
                         }
                     }
                     .labelsHidden().frame(maxWidth: 160)
                 }
-                Text("Premium voices may sound crisper at 24 or 44.1 kHz. Higher rates and bit rates make bigger files.")
+                Text("Premium voices may sound crisper at 24 or 44.1 kHz. At 22.05 and 24 kHz the AAC encoder allows up to 64 kbps; higher bit rates need 44.1 kHz. Higher rates and bit rates make bigger files.")
                     .font(.callout).foregroundStyle(Theme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
