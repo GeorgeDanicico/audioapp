@@ -7,17 +7,35 @@ struct StorageSettingsPage: View {
     @Environment(LibraryModel.self) private var library
     @Environment(RenderModel.self) private var render
     @State private var booksUsage: DiskUsage?
+    @State private var tab: SettingsTab = .general
+
+    private enum SettingsTab: String, CaseIterable, Identifiable {
+        case general = "General"
+        case advancedAudio = "Advanced Audio"
+        var id: Self { self }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Storage & Settings").font(Theme.title(30))
-                    Text("See where your books and audiobooks are saved.")
+                    Text(tab == .general ? "See where your books and audiobooks are saved."
+                                         : "Fine-tune how new audiobooks sound.")
                         .foregroundStyle(Theme.inkSecondary)
                 }
                 .padding(.top, 40)
 
+                Picker("Section", selection: $tab) {
+                    ForEach(SettingsTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 320)
+
+                if tab == .advancedAudio {
+                    AdvancedAudioSection(render: render)
+                } else {
                 HStack(spacing: 14) {
                     StatTile(value: "\(library.books.count)", label: library.books.count == 1 ? "Book" : "Books",
                              icon: "books.vertical.fill")
@@ -69,6 +87,7 @@ struct StorageSettingsPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card()
+                }
 
                 Text("AudioApp \(appVersion)")
                     .font(.caption).foregroundStyle(Theme.inkSecondary)

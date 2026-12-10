@@ -21,11 +21,66 @@ public struct RenderSettings: Codable, Sendable, Hashable {
     /// AAC target bit rate of the chapter file (mono).
     public var bitRate: Int
 
+    // Fine-tuning. Every default below is neutral (the sound before these settings existed), so plans and
+    // render keys saved before they were added decode to the same values and finished chapters stay valid.
+
+    /// `AVSpeechUtterance.pitchMultiplier`, 0.5...2. 1 is the voice's own pitch.
+    public var pitchMultiplier: Float
+    /// Rewrites text for the ear before speaking (`SpeechTextShaper`): abbreviations, Roman numerals,
+    /// dashes, citation marks, all-caps headings.
+    public var shapeText: Bool
+    /// Cuts the voice's own silence from the start and end of each paragraph, so the pauses are exact.
+    public var trimSilence: Bool
+    /// Silence at the start of the chapter file, in seconds.
+    public var leadInSilence: Double
+    /// Silence at the end of the chapter file, in seconds.
+    public var tailSilence: Double
+    /// Scales each chapter to `targetLoudness` (gated RMS), with peaks kept under `peakCeiling`.
+    public var normalizeLoudness: Bool
+    /// Target speech level in dBFS (gated RMS). Audiobook norms (ACX) are -23...-18.
+    public var targetLoudness: Double
+    /// Highest allowed sample peak after normalization, in dBFS.
+    public var peakCeiling: Double
+
     public init(voiceIdentifier: String? = nil, speechRate: Float = 0.5, headingPause: Double = 0.8,
-                paragraphPause: Double = 0.4, sampleRate: Double = 22050, bitRate: Int = 64000) {
+                paragraphPause: Double = 0.4, sampleRate: Double = 22050, bitRate: Int = 64000,
+                pitchMultiplier: Float = 1, shapeText: Bool = false, trimSilence: Bool = false,
+                leadInSilence: Double = 0, tailSilence: Double = 0, normalizeLoudness: Bool = false,
+                targetLoudness: Double = -20, peakCeiling: Double = -3) {
         self.voiceIdentifier = voiceIdentifier; self.speechRate = speechRate
         self.headingPause = headingPause; self.paragraphPause = paragraphPause
         self.sampleRate = sampleRate; self.bitRate = bitRate
+        self.pitchMultiplier = pitchMultiplier; self.shapeText = shapeText; self.trimSilence = trimSilence
+        self.leadInSilence = leadInSilence; self.tailSilence = tailSilence
+        self.normalizeLoudness = normalizeLoudness; self.targetLoudness = targetLoudness
+        self.peakCeiling = peakCeiling
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case voiceIdentifier, speechRate, headingPause, paragraphPause, sampleRate, bitRate
+        case pitchMultiplier, shapeText, trimSilence, leadInSilence, tailSilence
+        case normalizeLoudness, targetLoudness, peakCeiling
+    }
+
+    /// Fields missing from older files take the neutral defaults.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = RenderSettings()
+        self.init(
+            voiceIdentifier: try c.decodeIfPresent(String.self, forKey: .voiceIdentifier),
+            speechRate: try c.decodeIfPresent(Float.self, forKey: .speechRate) ?? d.speechRate,
+            headingPause: try c.decodeIfPresent(Double.self, forKey: .headingPause) ?? d.headingPause,
+            paragraphPause: try c.decodeIfPresent(Double.self, forKey: .paragraphPause) ?? d.paragraphPause,
+            sampleRate: try c.decodeIfPresent(Double.self, forKey: .sampleRate) ?? d.sampleRate,
+            bitRate: try c.decodeIfPresent(Int.self, forKey: .bitRate) ?? d.bitRate,
+            pitchMultiplier: try c.decodeIfPresent(Float.self, forKey: .pitchMultiplier) ?? d.pitchMultiplier,
+            shapeText: try c.decodeIfPresent(Bool.self, forKey: .shapeText) ?? d.shapeText,
+            trimSilence: try c.decodeIfPresent(Bool.self, forKey: .trimSilence) ?? d.trimSilence,
+            leadInSilence: try c.decodeIfPresent(Double.self, forKey: .leadInSilence) ?? d.leadInSilence,
+            tailSilence: try c.decodeIfPresent(Double.self, forKey: .tailSilence) ?? d.tailSilence,
+            normalizeLoudness: try c.decodeIfPresent(Bool.self, forKey: .normalizeLoudness) ?? d.normalizeLoudness,
+            targetLoudness: try c.decodeIfPresent(Double.self, forKey: .targetLoudness) ?? d.targetLoudness,
+            peakCeiling: try c.decodeIfPresent(Double.self, forKey: .peakCeiling) ?? d.peakCeiling)
     }
 }
 

@@ -1,3 +1,4 @@
+import Accelerate
 @preconcurrency import AVFoundation
 import CoreMedia
 import Foundation
@@ -81,9 +82,14 @@ public struct AudioEncoder: ChapterAssembling {
                                   interleaved: false)
         var framesWritten: Int64 = 0
         var starts: [Double] = []
+        var gain = settings.normalizeLoudness
+            ? try loudnessGain(parts: parts, target: settings.targetLoudness, ceiling: settings.peakCeiling) : 1
 
         func write(_ buffer: AVAudioPCMBuffer) throws {
             guard buffer.frameLength > 0 else { return }
+            if gain != 1, let p = buffer.floatChannelData?[0] {
+                vDSP_vsmul(p, 1, &gain, p, 1, vDSP_Length(buffer.frameLength))
+            }
             try out.write(from: buffer)
             framesWritten += Int64(buffer.frameLength)
         }
@@ -104,8 +110,58 @@ public struct AudioEncoder: ChapterAssembling {
             }
             try copy(input, to: format, write: write)
         }
-        if #available(macOS 15.0, *) { out.close() }
+        try writeSilence(frames: Int64((max(0, settings.tailSilence) * rate).rounded()), format: format, write: write)
+        out.close()
         return AssembledChapter(duration: Double(framesWritten) / rate, partStartSeconds: starts)
+    }
+
+    // MARK: Loudness
+
+    /// Blocks quieter than this (dBFS) are pauses and are left out of the level measurement.
+    static let gateLevel = -50.0
+    /// Normalization never changes the level by more than this, in dB.
+    static let maxGainChange = 12.0
+
+    /// Linear gain that brings the parts' gated RMS to `target` dBFS without lifting the highest peak above
+    /// `ceiling` dBFS. 1 when there is no sound to measure.
+    static func loudnessGain(parts: [AssemblyPart], target: Double, ceiling: Double) throws -> Float {
+        var gatedSquares = 0.0
+        var gatedFrames = 0
+        var peak: Float = 0
+        for part in parts {
+            try Task.checkCancellation()
+            let input: AVAudioFile
+            do {
+                input = try AVAudioFile(forReading: part.fileURL, commonFormat: .pcmFormatFloat32, interleaved: false)
+            } catch {
+                throw RenderError.encodingFailed(
+                    "cannot read \(part.fileURL.lastPathComponent): \(error.localizedDescription)")
+            }
+            let block = AVAudioFrameCount(max(1, (input.processingFormat.sampleRate * 0.05).rounded()))
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: block) else {
+                throw RenderError.encodingFailed("out of memory")
+            }
+            let gate = Float(pow(10, gateLevel / 10))  // mean square of a block at the gate level
+            while input.framePosition < input.length {
+                try input.read(into: buffer, frameCount: block)
+                let n = vDSP_Length(buffer.frameLength)
+                guard n > 0, let p = buffer.floatChannelData?[0] else { break }
+                var meanSquare: Float = 0
+                vDSP_measqv(p, 1, &meanSquare, n)
+                var blockPeak: Float = 0
+                vDSP_maxmgv(p, 1, &blockPeak, n)
+                peak = max(peak, blockPeak)
+                if meanSquare > gate {
+                    gatedSquares += Double(meanSquare) * Double(n)
+                    gatedFrames += Int(n)
+                }
+            }
+        }
+        guard gatedFrames > 0, peak > 0 else { return 1 }
+        let level = 10 * log10(gatedSquares / Double(gatedFrames))
+        let peakLevel = 20 * log10(Double(peak))
+        let change = min(target - level, ceiling - peakLevel)
+        return Float(pow(10, min(max(change, -maxGainChange), maxGainChange) / 20))
     }
 
     private static func writeSilence(frames: Int64, format: AVAudioFormat,

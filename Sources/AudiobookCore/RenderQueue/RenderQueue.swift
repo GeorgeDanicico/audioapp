@@ -263,7 +263,7 @@ public actor RenderQueue {
             var audios: [ParagraphAudio] = []
             for i in paragraphs.indices {
                 guard let audio = state.paragraphs[i] else { throw RenderError.speechFailed("A paragraph is missing.") }
-                let silence = i == 0 ? 0 : (paragraphs[i - 1].isHeading ? plan.settings.headingPause
+                let silence = i == 0 ? plan.settings.leadInSilence : (paragraphs[i - 1].isHeading ? plan.settings.headingPause
                                                                        : plan.settings.paragraphPause)
                 parts.append(AssemblyPart(fileURL: store.paragraphURL(item.bookID, chapterID: item.chapterID, index: i),
                                           silenceBefore: silence))
@@ -330,7 +330,8 @@ public actor RenderQueue {
         let voice = VoiceCatalog.resolve(plan.settings.voiceIdentifier)?.identifier ?? plan.settings.voiceIdentifier ?? ""
         return ChapterRenderKey(settings: plan.settings, range: chapter.range, title: chapter.title,
                                 trackNumber: index + 1, trackCount: plan.chapters.count,
-                                cleanerVersion: TextCleaner.version, voice: voice)
+                                cleanerVersion: TextCleaner.version, voice: voice,
+                                shaperVersion: plan.settings.shapeText ? SpeechTextShaper.version : 0)
     }
 
     /// The finished file of the chapter when it was made with the same key and is still where it belongs.
