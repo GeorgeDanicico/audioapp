@@ -29,6 +29,8 @@ struct RenderProgress {
 final class RenderModel {
     private enum Keys {
         static let voice = "speechVoiceIdentifier"
+        /// Set once the saved voice has been moved to the default Kokoro voice (when Kokoro voices arrived).
+        static let kokoroDefaultApplied = "kokoroDefaultApplied"
         static let rate = "speechRate"
         static let tuning = "audioTuning"
     }
@@ -37,7 +39,7 @@ final class RenderModel {
     /// Chapter statuses by book, then by stable chapter id.
     private(set) var statuses: [UUID: [UUID: ChapterRenderStatus]] = [:]
 
-    /// Saved voice identifier; nil means the best installed voice.
+    /// Saved voice identifier: a Kokoro voice (`kokoro.…`) or an Apple voice.
     var voiceIdentifier: String? {
         didSet { UserDefaults.standard.set(voiceIdentifier, forKey: Keys.voice) }
     }
@@ -69,7 +71,14 @@ final class RenderModel {
     init(store: LibraryStore = LibraryStore()) {
         self.store = store
         let defaults = UserDefaults.standard
-        voiceIdentifier = defaults.string(forKey: Keys.voice)
+        // Kokoro Heart becomes the voice once, replacing an earlier Apple choice; later choices are kept.
+        if defaults.bool(forKey: Keys.kokoroDefaultApplied) {
+            voiceIdentifier = defaults.string(forKey: Keys.voice) ?? KokoroVoices.defaultIdentifier
+        } else {
+            voiceIdentifier = KokoroVoices.defaultIdentifier
+            defaults.set(KokoroVoices.defaultIdentifier, forKey: Keys.voice)
+            defaults.set(true, forKey: Keys.kokoroDefaultApplied)
+        }
         let saved = defaults.object(forKey: Keys.rate) as? Float
         speechRate = min(max(saved ?? 0.5, Self.rateRange.lowerBound), Self.rateRange.upperBound)
         tuning = (defaults.data(forKey: Keys.tuning).flatMap { try? JSONDecoder().decode(AudioTuning.self, from: $0) }
@@ -78,7 +87,7 @@ final class RenderModel {
         queue = RenderQueue(booksDirectory: store.booksDirectory,
                             outputDirectory: { box.value },
                             loadDocument: { id in try store.loadDocument(for: id) },
-                            synthesizer: SpeechRenderer(), assembler: AudioEncoder())
+                            synthesizer: VoiceRouter(), assembler: AudioEncoder())
     }
 
     /// Tells the queue where finished chapters go. Call whenever `OutputFolderStore.folderURL` changes.

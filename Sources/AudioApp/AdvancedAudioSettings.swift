@@ -200,7 +200,7 @@ final class AudioPreview {
 
     private(set) var phase: Phase = .idle
 
-    @ObservationIgnored private let renderer = SpeechRenderer()
+    @ObservationIgnored private let renderer = VoiceRouter()
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var folder: URL?
@@ -242,7 +242,7 @@ final class AudioPreview {
         phase = .idle
     }
 
-    private static func makeSample(settings: RenderSettings, renderer: SpeechRenderer,
+    private static func makeSample(settings: RenderSettings, renderer: VoiceRouter,
                                    in folder: URL) async throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var parts: [AssemblyPart] = []

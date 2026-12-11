@@ -16,6 +16,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/AudioApp" "$APP/Contents/MacOS/AudioApp"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# SwiftPM resource bundles of dependencies (FluidAudio's). Bundle.module finds them in Contents/Resources.
+for bundle in "$BIN_DIR"/*.bundle; do
+  [[ -e "$bundle" ]] && cp -R "$bundle" "$APP/Contents/Resources/"
+done
 
 codesign --force --sign - \
   --entitlements Resources/AudioApp.entitlements \

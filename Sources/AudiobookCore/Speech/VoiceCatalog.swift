@@ -1,11 +1,19 @@
 import AVFAudio
 import Foundation
 
-/// An installed English voice, as shown in Settings.
+/// An English voice, as shown in Settings: an installed Apple voice or a Kokoro voice.
 public struct VoiceInfo: Sendable, Hashable, Identifiable {
     public enum Quality: Int, Sendable, Hashable, Comparable {
         case standard = 0, enhanced = 1, premium = 2
         public static func < (a: Quality, b: Quality) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    /// Which synthesizer speaks the voice.
+    public enum Engine: String, Sendable, Hashable {
+        /// `AVSpeechSynthesizer` (`SpeechRenderer`).
+        case apple
+        /// Kokoro-82M through FluidAudio (`KokoroRenderer`).
+        case kokoro
     }
 
     public var id: String { identifier }
@@ -14,26 +22,34 @@ public struct VoiceInfo: Sendable, Hashable, Identifiable {
     /// BCP 47 code, for example "en-US".
     public var language: String
     public var quality: Quality
+    public var engine: Engine
 
-    public init(identifier: String, name: String, language: String, quality: Quality) {
+    public init(identifier: String, name: String, language: String, quality: Quality, engine: Engine = .apple) {
         self.identifier = identifier; self.name = name; self.language = language; self.quality = quality
+        self.engine = engine
     }
 }
 
 /// Lists and picks English voices. Novelty and Personal voices are left out.
 public enum VoiceCatalog {
-    /// Installed English voices, best first (quality, then engine family, then en-US, then name).
+    /// Installed English Apple voices, best first (quality, then engine family, then en-US, then name).
     public static func englishVoices() -> [VoiceInfo] {
         rank(AVSpeechSynthesisVoice.speechVoices().map(Candidate.init(voice:)))
     }
 
-    /// The best installed English voice, or nil when there is none.
+    /// Every voice Settings offers: the Kokoro voices first, then the installed Apple voices.
+    public static func allVoices() -> [VoiceInfo] { KokoroVoices.all + englishVoices() }
+
+    /// The best installed Apple voice, or nil when there is none. A nil `RenderSettings.voiceIdentifier`
+    /// (books queued before Kokoro existed) still means this voice.
     public static func bestDefault() -> VoiceInfo? { englishVoices().first }
 
-    /// Finds a saved voice defensively: exact identifier, else same name and language (identifiers change when
-    /// the system upgrades a voice), else `bestDefault()`.
+    /// Finds a saved voice defensively. A `kokoro.` identifier is a Kokoro voice (an unknown one falls back to
+    /// the default Kokoro voice). Otherwise: exact Apple identifier, else same name and language (identifiers
+    /// change when the system upgrades a voice), else `bestDefault()`.
     public static func resolve(_ identifier: String?) -> VoiceInfo? {
-        resolve(identifier, in: englishVoices())
+        if KokoroVoices.isKokoro(identifier) { return resolve(identifier, in: KokoroVoices.all) }
+        return resolve(identifier, in: englishVoices())
     }
 
     // MARK: - Pure helpers (unit-tested without installed voices)
@@ -98,6 +114,10 @@ public enum VoiceCatalog {
     /// `resolve` over a ranked list: exact identifier, else same name and language, else the first voice.
     /// Use this with a list you already have: `englishVoices()` asks the system each time (tens of ms or more).
     public static func resolve(_ identifier: String?, in voices: [VoiceInfo]) -> VoiceInfo? {
+        if KokoroVoices.isKokoro(identifier) {
+            let kokoro = voices.filter { $0.engine == .kokoro }
+            return kokoro.first { $0.identifier == identifier } ?? kokoro.first
+        }
         guard let identifier, let saved = voices.first(where: { $0.identifier == identifier }) ?? nameMatch(identifier, in: voices)
         else { return voices.first }
         return saved
