@@ -1,0 +1,127 @@
+# Tests, builds and packages the app. On main it also tags the commit and publishes a GitHub Release.
+# On a pull request everything except publishing runs, with a read-only token.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+# One release at a time. A running release is never cancelled. If several wait, GitHub keeps only the newest,
+# which contains the changes of the others.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+      build: ${{ steps.next.outputs.build }}
+      previous: ${{ steps.next.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # all commits and tags
+          persist-credentials: false
+      - name: Choose the version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          scripts/next-version.sh "$BUMP" > version.txt
+          cat version.txt >> "$GITHUB_OUTPUT"
+          { echo '```'; cat version.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -qx 'release=false' version.txt; then
+            echo "::notice::This commit is already in a release. Nothing to do."
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: macos-26 # Apple silicon
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Test
+        timeout-minutes: 20
+        run: scripts/test.sh
+      - name: Build
+        env:
+          AUDIOAPP_VERSION: ${{ needs.version.outputs.version }}
+          AUDIOAPP_BUILD: ${{ needs.version.outputs.build }}
+        run: scripts/build-app.sh
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/package-app.sh "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AudioApp
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0 # already compressed
+
+  publish:
+    needs: [version, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AudioApp
+          path: release
+      - name: Check the download
+        working-directory: release
+        run: sha256sum --check ./*.sha256
+      # gh uploads the files to a draft and publishes it last. GitHub creates the tag at that moment, so a failure
+      # before it leaves no tag and no public release.
+      - name: Tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.version.outputs.version }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
+        run: |
+          # An existing tag would win over --target and could point to another commit.
+          existing="$(git ls-remote --tags "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$TAG")"
+          if [[ -n "$existing" ]]; then
+            echo "::error::Tag $TAG already exists."
+            exit 1
+          fi
+          gh release create "$TAG" release/*.dmg release/*.zip release/*.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "AudioApp $TAG" \
+            --latest \
+            --notes-file .github/release-install.md \
+            --generate-notes ${PREVIOUS:+--notes-start-tag "$PREVIOUS"}
