@@ -338,4 +338,4 @@ AudioApp has the [MIT license](LICENSE).
 The Kokoro-82M model and its Core ML version have the Apache 2.0 license.
 
 The FluidAudio package also contains a LuxTTS word list that was made with eSpeak NG (GPL-3.0).
-Kokoro does not use this list, but the build puts it in the app. Read its license before you distribute a build.
+Kokoro does not use this list, and `scripts/build-app.sh` does not put it in the app.
