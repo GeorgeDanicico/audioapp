@@ -33,7 +33,9 @@ public struct TOCLocator: Sendable {
         let pages = document.pages
         guard !pages.isEmpty else { return nil }
         let scanCount = min(pages.count, max(20, Int((Double(pages.count) * 0.1).rounded(.up))))
-        let stats = pages.map { analyze($0) }
+        // Only the pages searched for the start are analyzed up front; continuation pages are analyzed one at a
+        // time below. `locateTitleList` reads `stats` below `scanCount` only.
+        let stats = pages[..<scanCount].map { analyze($0) }
 
         func qualifies(_ s: PageStats) -> Bool {
             guard s.share >= minNumberedShare else { return false }
@@ -48,7 +50,9 @@ public struct TOCLocator: Sendable {
 
         var result = [start]
         var next = start + 1
-        while next < stats.count, stats[next].share >= minNumberedShare, stats[next].numbered >= 2 {
+        while next < pages.count {
+            let s = analyze(pages[next])
+            guard s.share >= minNumberedShare, s.numbered >= 2 else { break }
             result.append(next)
             next += 1
         }
@@ -209,7 +213,29 @@ public struct TOCLocator: Sendable {
 
     static func isBarePageNumber(_ s: String) -> Bool { matches(bareNumber, s) }
 
+    /// A necessary condition for `endsWithPageNumber`: both regexes need a number (digits, or Roman letters)
+    /// at the end, after optional trailing whitespace, directly preceded by whitespace or a dot leader
+    /// character. The number is the whole trailing run, since the character before it is not a digit
+    /// or Roman letter. Whitespace here is a superset of the regexes' `\s`, so no accepted line is rejected.
+    static func canEndWithPageNumber(_ s: String) -> Bool {
+        var scalars = s.unicodeScalars[...]
+        while let last = scalars.last, last.properties.isWhitespace { scalars = scalars.dropLast() }
+        guard let last = scalars.last else { return false }
+        let isDigit: (Unicode.Scalar) -> Bool = { $0.properties.generalCategory == .decimalNumber }
+        let isRoman: (Unicode.Scalar) -> Bool = { "ivxlcdmIVXLCDM".unicodeScalars.contains($0) }
+        let inRun = isDigit(last) ? isDigit : (isRoman(last) ? isRoman : nil)
+        guard let inRun else { return false }
+        while let l = scalars.last, inRun(l) { scalars = scalars.dropLast() }
+        guard let before = scalars.last else { return false }
+        return before.properties.isWhitespace || ".…·_".unicodeScalars.contains(before)
+    }
+
     static func endsWithPageNumber(_ s: String) -> Bool {
+        canEndWithPageNumber(s) && endsWithPageNumberByRegex(s)
+    }
+
+    /// The regex rules alone, without the quick pre-check.
+    static func endsWithPageNumberByRegex(_ s: String) -> Bool {
         if matches(leaderEnding, s) { return true }
         let range = NSRange(s.startIndex..., in: s)
         guard let m = spaceEnding.firstMatch(in: s, range: range),

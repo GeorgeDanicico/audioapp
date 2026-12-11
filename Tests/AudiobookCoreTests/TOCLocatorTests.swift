@@ -85,4 +85,31 @@ import PDFKit
         let doc = LineExtractor().extract(pdf)
         #expect(locator.locate(in: doc) == [3, 4])
     }
+
+    @Test func contentsContinuingPastScanWindowAreAllReturned() {
+        // 100 pages: scan window is 20; contents start on page 18 and run to page 24.
+        var pages: [[Line]] = Array(repeating: prose(), count: 100)
+        pages[18] = [Line("Contents").heading(size: 20)] + entries
+        for p in 19...24 { pages[p] = entries }
+        #expect(locator.locate(in: DocumentBuilder.document(pages: pages)) == Array(18...24))
+    }
+
+    @Test func preCheckAgreesWithRegexes() {
+        let lines = [
+            "Introduction ........ 1", "Chapter 1: Beginnings ........ 7", "Preface\txii", "Preface . . . iv",
+            "Preface   xii", "Preface  12   ", "Preface 12", "A Study in Scarlet 123", "Chapter 3", "Chapter 3  ",
+            "12", "1234", "12345", "xii", "", "   ", "Hello world", "Words ending in d", "Words ending in m",
+            "Wisdom", "Madam  mid", "Gold\u{2026}\u{2026} 17", "Part_1", "a.....12", "x . 5", "Title\t",
+            "Title ....", "Title \u{0661}\u{0662}", "1. Intro   9\n", "Zed  MCMXC", "Index ... MMMMMMMMM",
+        ]
+        for line in lines {
+            let regex = TOCLocator.endsWithPageNumberByRegex(line)
+            if regex { #expect(TOCLocator.canEndWithPageNumber(line), "rejected \(line.debugDescription)") }
+            #expect(TOCLocator.endsWithPageNumber(line) == regex, "\(line.debugDescription)")
+        }
+        let rejected = ["", "   ", "Hello world", "12", "Wisdom", "Chapter 3x", "Title ....", "12345 words", "Part1"]
+        for line in rejected { #expect(!TOCLocator.canEndWithPageNumber(line), "\(line.debugDescription)") }
+        let accepted = ["Introduction ........ 1", "Preface\txii", "Chapter 3", "Words ending in d", "Words ending in m", "Gold\u{2026}7", "Title  4  "]
+        for line in accepted { #expect(TOCLocator.canEndWithPageNumber(line), "\(line.debugDescription)") }
+    }
 }

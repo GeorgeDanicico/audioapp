@@ -27,24 +27,42 @@ public struct ChapterDetector: Sendable {
     /// If no strategy applies, returns a result with no chapters
     /// (method `.fixedChunks`) and a warning.
     public func detect(_ document: ExtractedDocument) -> DetectionResult {
-        for strategy in strategies {
-            guard let found = strategy.findStarts(in: document) else { continue }
-            let result = build(found, document)
-            // Bookmarks coarser than the printed contents (only the parts, say) would lose chapters: when the
-            // contents strategy gives at least twice as many sections, it wins.
-            if found.method == .outline,
-               let contents = strategies.lazy.compactMap({ $0 as? TOCStrategy }).first,
-               let fromContents = contents.findStarts(in: document) {
-                var alternative = build(fromContents, document)
-                if alternative.chapters.count >= Self.coarseOutlineFactor * result.chapters.count {
-                    alternative.warnings.insert("The bookmarks give \(result.chapters.count) sections but the table of contents gives \(alternative.chapters.count); the table of contents was used.", at: 0)
-                    return alternative
-                }
+        Signposts.signposter.withIntervalSignpost("Detect") { () -> DetectionResult in
+            // The layout is built at most once, and only when a strategy needs it.
+            var cachedLayout: Layout?
+            let layout: () -> Layout = {
+                if let cachedLayout { return cachedLayout }
+                let built = Layout(document)
+                cachedLayout = built
+                return built
             }
-            return result
+            for strategy in strategies {
+                let found: StrategyResult?
+                if let outline = strategy as? OutlineStrategy {
+                    found = outline.findStarts(in: document, layout: layout)
+                } else if let contents = strategy as? TOCStrategy {
+                    found = contents.findStarts(in: document, layout: layout)
+                } else {
+                    found = strategy.findStarts(in: document)
+                }
+                guard let found else { continue }
+                let result = build(found, document)
+                // Bookmarks coarser than the printed contents (only the parts, say) would lose chapters: when the
+                // contents strategy gives at least twice as many sections, it wins.
+                if found.method == .outline,
+                   let contents = strategies.lazy.compactMap({ $0 as? TOCStrategy }).first,
+                   let fromContents = contents.findStarts(in: document, layout: layout) {
+                    var alternative = build(fromContents, document)
+                    if alternative.chapters.count >= Self.coarseOutlineFactor * result.chapters.count {
+                        alternative.warnings.insert("The bookmarks give \(result.chapters.count) sections but the table of contents gives \(alternative.chapters.count); the table of contents was used.", at: 0)
+                        return alternative
+                    }
+                }
+                return result
+            }
+            return DetectionResult(chapters: [], method: .fixedChunks,
+                                   warnings: ["No detection strategy produced a result."])
         }
-        return DetectionResult(chapters: [], method: .fixedChunks,
-                               warnings: ["No detection strategy produced a result."])
     }
 
     /// The contents result replaces the bookmarks' when it has at least this many times as many sections.

@@ -33,10 +33,15 @@ public struct TOCStrategy: ChapterStrategy {
     }
 
     public func findStarts(in document: ExtractedDocument) -> StrategyResult? {
+        findStarts(in: document, layout: { Layout(document) })
+    }
+
+    /// `layout` builds the document's `Layout` on demand (the detector shares one between strategies).
+    func findStarts(in document: ExtractedDocument, layout: () -> Layout) -> StrategyResult? {
         guard let tocPages = locator.locate(in: document) else { return nil }
         let entries = TOCParser.parse(document: document, tocPages: tocPages)
         guard !entries.isEmpty else { return nil }
-        let matched = matcher.match(entries: entries, in: document, tocPages: tocPages)
+        let matched = matcher.match(entries: entries, in: document, tocPages: tocPages, layout: layout())
 
         // Starts are paired with their entries by the index the matcher recorded.
         let ranks = Self.ranks(entries)

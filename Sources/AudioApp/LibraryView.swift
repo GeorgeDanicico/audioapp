@@ -110,11 +110,13 @@ private struct BookCard: View {
     let book: LibraryBook
     let open: () -> Void
     @State private var isHovering = false
+    @State private var loadedCover: (id: UUID, image: NSImage)?
 
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
-                CoverView(image: library.cover(for: book.id))
+                CoverView(image: library.cachedCover(for: book.id)
+                          ?? (loadedCover?.id == book.id ? loadedCover?.image : nil))
                     .frame(height: 230)
                     .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 3) {
@@ -150,6 +152,11 @@ private struct BookCard: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isHovering)
+        .task(id: book.id) {
+            guard library.cachedCover(for: book.id) == nil,
+                  let image = await library.loadCover(for: book.id) else { return }
+            loadedCover = (book.id, image)
+        }
     }
 }
 

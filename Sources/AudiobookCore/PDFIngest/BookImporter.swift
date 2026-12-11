@@ -96,9 +96,17 @@ public struct BookImporter: Sendable {
         JSONFile.readIfPresent(BookLayout.self, from: layoutURL(bookID: bookID))
     }
 
-    /// The saved layout; books without one are profiled now and the result is saved for next time.
+    /// The saved layout; books without one are profiled now and the result is saved for next time. A saved layout
+    /// without `headingKeys` is completed and saved again.
     public func layout(for document: ExtractedDocument, bookID: UUID) -> BookLayout {
-        if let saved = loadLayout(bookID: bookID) { return saved }
+        if var saved = loadLayout(bookID: bookID) {
+            // Layouts saved before headingKeys existed get the book-wide heading scan once.
+            if saved.headingKeys == nil {
+                saved.headingKeys = FurnitureFilter.headingKeys(document: document, layout: saved)
+                try? saveLayout(saved, bookID: bookID)
+            }
+            return saved
+        }
         let layout = LayoutProfiler().profile(document)
         try? saveLayout(layout, bookID: bookID)
         return layout

@@ -36,7 +36,10 @@ public struct TitleMatcher: Sendable {
     public init() {}
 
     public func match(entries: [TOCEntry], in document: ExtractedDocument, tocPages: [Int]) -> Result {
-        let layout = Layout(document)
+        match(entries: entries, in: document, tocPages: tocPages, layout: Layout(document))
+    }
+
+    func match(entries: [TOCEntry], in document: ExtractedDocument, tocPages: [Int], layout: Layout) -> Result {
         var cursor = TextPosition(pageIndex: (tocPages.max() ?? -1) + 1, lineIndex: 0)
         var offsets = OffsetLearner()
         var starts: [ChapterStart] = []

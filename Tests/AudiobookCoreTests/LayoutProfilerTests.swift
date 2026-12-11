@@ -15,6 +15,15 @@ struct LayoutProfilerTests {
         return p
     }
 
+    @Test func profileStoresSortedHeadingKeys() {
+        var first = bodyPage()
+        first.heading("Zebra Chapter", y: 90)
+        var second = bodyPage()
+        second.heading("Another Heading", y: 90)
+        let layout = LayoutProfiler().profile(DocumentBuilder.document(layoutPages: [first, second]))
+        #expect(layout.headingKeys == ["another heading", "zebra chapter"])
+    }
+
     @Test func headKeyNormalizes() {
         #expect(LayoutProfiler.headKey("  MEDITATIONS  ") == "meditations")
         #expect(LayoutProfiler.headKey("12 | Chapter  One, Part 2!") == "chapter one part")

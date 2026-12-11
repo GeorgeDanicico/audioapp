@@ -64,10 +64,12 @@ public struct LayoutProfiler: Sendable {
             pitch = Self.percentile(kept.isEmpty ? gaps : kept, 0.5)
         }
 
-        return BookLayout(bodyFontSize: body, columnLeft: columnLeft, columnWidth: columnWidth, linePitch: pitch,
-                          topZone: topZone, bottomZone: bottomZone,
-                          runningHeadKeys: runningHeadKeys(pages, topZone: topZone, bottomZone: bottomZone),
-                          pageCount: pages.count)
+        var layout = BookLayout(bodyFontSize: body, columnLeft: columnLeft, columnWidth: columnWidth,
+                                linePitch: pitch, topZone: topZone, bottomZone: bottomZone,
+                                runningHeadKeys: runningHeadKeys(pages, topZone: topZone, bottomZone: bottomZone),
+                                pageCount: pages.count)
+        layout.headingKeys = FurnitureFilter.headingKeys(document: document, layout: layout)
+        return layout
     }
 
     private func runningHeadKeys(_ pages: [PageText], topZone: Double, bottomZone: Double) -> [String] {
