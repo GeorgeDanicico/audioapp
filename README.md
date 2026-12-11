@@ -12,7 +12,7 @@
 
 [Functions](#functions) · [Install](#install) · [Limits](#limits) · [Privacy](#privacy) · [Development](#development)
 
-<img src="docs/images/library.webp" width="900" alt="The Library page with five books. Each book shows its cover, title, author and number of pages.">
+<img src="docs/images/book-overview.webp" width="900" alt="The Overview tab of a book with its cover, its details and the Look up online button.">
 
 </div>
 
@@ -33,7 +33,8 @@ A player in the app plays the files and keeps your position in each book.
 | [Player](#player) | Plays the audiobook and keeps your position |
 | [Menu bar and media keys](#menu-bar-and-media-keys) | Controls the player from other apps |
 
-The books in these pictures are not real. We made them for this page.
+The book in these pictures is *The Psychology of Money* by Morgan Housel. It is an example only, and it is not part of the app.
+The author and the publisher have all the rights to the book and its cover.
 
 ### Import a PDF
 
@@ -60,6 +61,8 @@ If the same file is already in the library, the app tells you.
 
 ### Library
 
+<img src="docs/images/library.webp" width="900" alt="The Library page with one book. The book shows its cover, title, author and number of pages.">
+
 The **Library** page shows your books. The newest book is first.
 
 - To open a book, click it.
@@ -73,8 +76,6 @@ To remove a book:
 
 The app deletes only its copy of the PDF and its data for the book.
 Your PDF file and the finished audio files stay on your Mac.
-
-<img src="docs/images/book-overview.webp" width="900" alt="The Overview tab of a book with its cover, its details and the Look up online button.">
 
 Each book has three tabs:
 
@@ -90,7 +91,7 @@ It does not replace a title or an author that came from the PDF.
 
 ### Chapters
 
-<img src="docs/images/chapters.webp" width="900" alt="The Chapters tab with ten chapters. The Include column has a check mark for eight chapters, but not for the cover and the acknowledgements.">
+<img src="docs/images/chapters.webp" width="900" alt="The Chapters tab with 26 chapters. The Include column has a check mark for 22 chapters, but not for the front matter.">
 
 The app finds the chapters automatically. It tries these methods in this sequence:
 
@@ -114,7 +115,7 @@ If the **Match** column shows **Estimated**, the start of the chapter is possibl
 
 ### Create the audiobook
 
-<img src="docs/images/create-audiobook.webp" width="900" alt="The Chapters tab while the app makes an audiobook. Four chapters are ready, one is at 54 percent and three are in the queue.">
+<img src="docs/images/create-audiobook.webp" width="900" alt="The Chapters tab while the app makes an audiobook. Seven chapters are ready, one is at 47 percent and the others are in the queue.">
 
 1. Open the **Chapters** tab of the book.
 2. Click **Create Audiobook**.
@@ -136,10 +137,10 @@ The files go into your output folder. Each book has its own folder:
 
 ```text
 Audiobooks/
-└── The Lamp on Gull Rock/
-    ├── 01 - Foreword.m4a
-    ├── 02 - The Landing.m4a
-    ├── 03 - One Hundred and Twelve Steps.m4a
+└── The Psychology of Money- Timeless Lessons on Wealth, Greed, and Happiness/
+    ├── 01 - Introduction- The Greatest Show On Earth.m4a
+    ├── 02 - 1. No One’s Crazy.m4a
+    ├── 03 - 2. Luck & Risk.m4a
     └── …
 ```
 
