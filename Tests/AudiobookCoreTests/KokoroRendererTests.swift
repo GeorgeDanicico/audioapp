@@ -127,7 +127,7 @@ import Foundation
 
 /// Real Kokoro synthesis. Runs when the model is already downloaded for tests
 /// (`~/Library/Application Support/AudioApp/Models/Kokoro`), or with `KOKORO_TESTS=1`, which downloads it
-/// (about 800 MB) first. A plain `swift test` never starts the download.
+/// (about 1 GB) first. A plain `swift test` never starts the download.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["KOKORO_TESTS"] == "1"
     || FileManager.default.fileExists(atPath: KokoroEngine.defaultDirectory.appendingPathComponent("installed.json").path)))
 struct KokoroRendererIntegrationTests {

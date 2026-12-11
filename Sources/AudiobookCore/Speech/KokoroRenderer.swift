@@ -4,7 +4,7 @@ import Foundation
 
 /// Speaks paragraphs with a Kokoro voice into cached CAF files, one sentence at a time.
 ///
-/// Rendering sentence by sentence (see `Spikes/KokoroSpike/RESULTS.md`) gives exact sentence start times
+/// Rendering sentence by sentence gives exact sentence start times
 /// without word markers, and keeps each Kokoro call short. Each sentence's own leading and trailing silence is
 /// cut and `sentenceGap` of silence goes between sentences. Kokoro speaks at 24 kHz; the audio is converted to
 /// `settings.sampleRate`. `pitchMultiplier` does not apply to Kokoro voices.

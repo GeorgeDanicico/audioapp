@@ -1,7 +1,7 @@
 import FluidAudio
 import Foundation
 
-/// Owns the Kokoro-82M model: downloads it on first use (about 800 MB from Hugging Face, kept in
+/// Owns the Kokoro-82M model: downloads it on first use (about 1 GB from Hugging Face, kept in
 /// `Application Support/AudioApp/Models/Kokoro`), loads it once, and removes it on request.
 /// One shared instance; every renderer and Settings use `KokoroEngine.shared`.
 public actor KokoroEngine {
@@ -20,7 +20,7 @@ public actor KokoroEngine {
     }
 
     /// Approximate download size, for progress and Settings text.
-    public static let expectedDownloadBytes: Int64 = 800_000_000
+    public static let expectedDownloadBytes: Int64 = 1_040_000_000
 
     public let directory: URL
     private var manager: KokoroAneManager?
