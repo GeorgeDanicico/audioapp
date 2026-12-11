@@ -33,8 +33,8 @@ A player in the app plays the files and keeps your position in each book.
 | [Player](#player) | Plays the audiobook and keeps your position |
 | [Menu bar and media keys](#menu-bar-and-media-keys) | Controls the player from other apps |
 
-The book in these pictures is *The Psychology of Money* by Morgan Housel. It is an example only, and it is not part of the app.
-The author and the publisher have all the rights to the book and its cover.
+The book in these pictures is *Meditations* by Marcus Aurelius. George Long translated it, and it is in the public domain.
+The PDF is from [Global Grey](https://www.globalgreyebooks.com/meditations-aurelius-ebook.html). It is not part of the app.
 
 ### Import a PDF
 
@@ -91,7 +91,7 @@ It does not replace a title or an author that came from the PDF.
 
 ### Chapters
 
-<img src="docs/images/chapters.webp" width="900" alt="The Chapters tab with 26 chapters. The Include column has a check mark for 22 chapters, but not for the front matter.">
+<img src="docs/images/chapters.webp" width="900" alt="The Chapters tab with 19 chapters. The Include column has a check mark for 15 chapters, but not for the title page, the colophon and the contents.">
 
 The app finds the chapters automatically. It tries these methods in this sequence:
 
@@ -115,7 +115,7 @@ If the **Match** column shows **Estimated**, the start of the chapter is possibl
 
 ### Create the audiobook
 
-<img src="docs/images/create-audiobook.webp" width="900" alt="The Chapters tab while the app makes an audiobook. Seven chapters are ready, one is at 47 percent and the others are in the queue.">
+<img src="docs/images/create-audiobook.webp" width="900" alt="The Chapters tab while the app makes an audiobook. Seven chapters are ready, one is at 75 percent and the others are in the queue.">
 
 1. Open the **Chapters** tab of the book.
 2. Click **Create Audiobook**.
@@ -137,10 +137,11 @@ The files go into your output folder. Each book has its own folder:
 
 ```text
 Audiobooks/
-└── The Psychology of Money- Timeless Lessons on Wealth, Greed, and Happiness/
-    ├── 01 - Introduction- The Greatest Show On Earth.m4a
-    ├── 02 - 1. No One’s Crazy.m4a
-    ├── 03 - 2. Luck & Risk.m4a
+└── Meditations/
+    ├── 01 - Preface.m4a
+    ├── 02 - Biographical Sketch Of Marcus Aurelius Antoninus.m4a
+    ├── 03 - The Philosophy Of Marcus Aurelius Antoninus.m4a
+    ├── 04 - Book I.m4a
     └── …
 ```
 
