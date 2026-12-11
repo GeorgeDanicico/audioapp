@@ -114,3 +114,5 @@ Working data is in the app's container under `Books/<book-id>/` (`RenderStore.sw
 ## Git
 
 Branch from `main` (`feature/…`, `fix/…`, `docs/…`) and open a pull request. Use an imperative subject line and explain the reason in the body.
+
+Merging to `main` does not publish anything. The owner starts a release by hand with the Release workflow (`.github/workflows/release.yml`), which makes the version tag and the GitHub Release. Do not start it unless asked.
