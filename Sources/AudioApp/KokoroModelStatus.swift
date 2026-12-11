@@ -8,7 +8,7 @@ import AudiobookCore
 @Observable
 final class KokoroModelStatus {
     private(set) var state: KokoroEngine.State = .notInstalled
-    private(set) var bytesOnDisk: Int64 = 0
+    private(set) var folder = KokoroDownload.FolderSize()
     private(set) var isRemoving = false
 
     @ObservationIgnored private let engine: KokoroEngine
@@ -18,10 +18,10 @@ final class KokoroModelStatus {
         self.engine = engine
     }
 
-    /// 0...1 while downloading for the first time, else nil (a load of an installed model is short).
+    /// 0..<1 while the model files download, else nil (compiling, or a load of an installed model).
     var downloadFraction: Double? {
         guard state == .preparing else { return nil }
-        return min(Double(bytesOnDisk) / Double(KokoroEngine.expectedDownloadBytes), 0.99)
+        return KokoroDownload.fraction(downloaded: folder.downloaded)
     }
 
     var isAvailable: Bool { state == .ready || state == .installed }
@@ -37,7 +37,7 @@ final class KokoroModelStatus {
     func refresh() async {
         state = await engine.state
         let engine = self.engine
-        bytesOnDisk = await Task.detached(priority: .utility) { engine.bytesOnDisk() }.value
+        folder = await Task.detached(priority: .utility) { engine.folderSize() }.value
     }
 
     /// Downloads (first time) and loads the model.
