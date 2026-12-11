@@ -87,4 +87,34 @@ import Foundation
         let p = BookImporter.defaultBooksDirectory().path
         #expect(p.hasSuffix("Application Support/AudioApp/Books"))
     }
+
+    @Test func oldLayoutWithoutHeadingKeysIsUpgradedOnceAndSaved() throws {
+        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let importer = BookImporter(booksDirectory: dir)
+        let id = UUID()
+        var heading = PageBuilder()
+        heading.heading("A Quiet Place", y: 100)
+        heading.paragraph(PageBuilder.filler(3), top: 140, pitch: 15)
+        let doc = DocumentBuilder.document(layoutPages: [heading] + (0..<5).map { _ in
+            var p = PageBuilder(); p.paragraph(PageBuilder.filler(3), top: 100, pitch: 15); return p })
+        // An old file: the field is absent and other values are not what profiling would give.
+        let old = BookLayout(bodyFontSize: doc.bodyFontSize, columnLeft: 11, columnWidth: 222, linePitch: 17,
+                             runningHeadKeys: ["kept as saved"], pageCount: 6)
+        try importer.saveLayout(old, bookID: id)
+        let json = try String(contentsOf: importer.layoutURL(bookID: id), encoding: .utf8)
+        #expect(!json.contains("headingKeys"))
+        #expect(importer.loadLayout(bookID: id)?.headingKeys == nil)
+
+        let upgraded = importer.layout(for: doc, bookID: id)
+        var expected = old
+        expected.headingKeys = upgraded.headingKeys
+        #expect(upgraded == expected)
+        #expect(upgraded.headingKeys?.contains("a quiet place") == true)
+        #expect(importer.loadLayout(bookID: id) == upgraded)
+
+        // Second call reads the saved file as is.
+        let stamp = try FileManager.default.attributesOfItem(atPath: importer.layoutURL(bookID: id).path)[.modificationDate] as? Date
+        #expect(importer.layout(for: doc, bookID: id) == upgraded)
+        #expect(try FileManager.default.attributesOfItem(atPath: importer.layoutURL(bookID: id).path)[.modificationDate] as? Date == stamp)
+    }
 }

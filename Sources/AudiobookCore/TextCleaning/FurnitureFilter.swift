@@ -35,6 +35,11 @@ public struct FurnitureFilter: Sendable {
 
     public init() {}
 
+    /// The book-wide heading scan, stored in `BookLayout.headingKeys`.
+    static func headingKeys(document: ExtractedDocument, layout: BookLayout) -> [String] {
+        Context.headingKeys(document: document, layout: layout)
+    }
+
     public func filter(lines: [LineRecord], document: ExtractedDocument, layout: BookLayout,
                        chapterTitle: String? = nil) -> LineFilterResult {
         guard !lines.isEmpty else { return LineFilterResult(lines: lines) }
@@ -142,23 +147,14 @@ public struct FurnitureFilter: Sendable {
             titleKey = chapterTitle.flatMap { Self.titleKey($0) }
             firstLine = lines.first.map { TextPosition(pageIndex: $0.pageIndex, lineIndex: $0.lineIndex) }
 
-            // Headings seen anywhere in the book (outside the zones), plus the outline's titles.
-            var sections = Set<String>()
+            // Headings seen anywhere in the book (outside the zones): stored in the layout when profiled,
+            // else scanned now. The outline's titles are added here, as the outline can change after the
+            // layout was saved.
+            var sections = Set(layout.headingKeys ?? Self.headingKeys(document: document, layout: layout))
             for title in document.outline ?? [] {
                 if let k = Self.titleKey(title.title) { sections.insert(k) }
             }
             let bodySize = body
-            for page in document.pages {
-                for line in page.lines {
-                    guard let b = line.bounds, line.text.count <= 80,
-                          Self.zone(b, page: page, layout: layout) == nil else { continue }
-                    let large = line.fontSize >= bodySize * 1.15
-                    let boldHeading = line.isBold && line.fontSize >= bodySize - 0.5
-                    guard large || boldHeading, !TitleNormalizer.isLabelOnly(line.text),
-                          let k = Self.titleKey(line.text) else { continue }
-                    sections.insert(k)
-                }
-            }
             sectionKeys = sections
 
             // The most common font name among body-size lines of the chapter.
@@ -167,6 +163,25 @@ public struct FurnitureFilter: Sendable {
                 if let n = line.fontName { names[n, default: 0] += 1 }
             }
             bodyFontName = names.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
+        }
+
+        /// Normalized texts of the large or bold short lines outside the zones, sorted. Depends only on the
+        /// document's lines and the layout's body size and zones.
+        static func headingKeys(document: ExtractedDocument, layout: BookLayout) -> [String] {
+            let bodySize = layout.bodyFontSize > 0 ? layout.bodyFontSize : document.bodyFontSize
+            var sections = Set<String>()
+            for page in document.pages {
+                for line in page.lines {
+                    guard let b = line.bounds, line.text.count <= 80,
+                          zone(b, page: page, layout: layout) == nil else { continue }
+                    let large = line.fontSize >= bodySize * 1.15
+                    let boldHeading = line.isBold && line.fontSize >= bodySize - 0.5
+                    guard large || boldHeading, !TitleNormalizer.isLabelOnly(line.text),
+                          let k = titleKey(line.text) else { continue }
+                    sections.insert(k)
+                }
+            }
+            return sections.sorted()
         }
 
         /// Normalized title for comparison, or nil when too short to compare safely.

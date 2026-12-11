@@ -19,13 +19,17 @@ public struct BookLayout: Codable, Sendable, Hashable {
     /// Normalized texts of lines that repeat in the zones across pages (running heads).
     public var runningHeadKeys: [String]
     public var pageCount: Int
+    /// Normalized headings found outside the zones (sorted), so cleaning need not scan the book per chapter.
+    /// Nil in layouts saved before it existed (and in hand-built ones): the filter then scans itself.
+    public var headingKeys: [String]?
 
     public init(bodyFontSize: Double, columnLeft: Double = 0, columnWidth: Double = 0, linePitch: Double = 0,
                 topZone: Double = 0.09, bottomZone: Double = 0.09,
-                runningHeadKeys: [String] = [], pageCount: Int = 0) {
+                runningHeadKeys: [String] = [], pageCount: Int = 0, headingKeys: [String]? = nil) {
         self.bodyFontSize = bodyFontSize; self.columnLeft = columnLeft; self.columnWidth = columnWidth
         self.linePitch = linePitch; self.topZone = topZone; self.bottomZone = bottomZone
         self.runningHeadKeys = runningHeadKeys; self.pageCount = pageCount
+        self.headingKeys = headingKeys
     }
 }
 

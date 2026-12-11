@@ -43,6 +43,11 @@ public struct OutlineStrategy: ChapterStrategy {
     public init() {}
 
     public func findStarts(in document: ExtractedDocument) -> StrategyResult? {
+        findStarts(in: document, layout: { Layout(document) })
+    }
+
+    /// `layout` builds the document's `Layout` on demand (the detector shares one between strategies).
+    func findStarts(in document: ExtractedDocument, layout makeLayout: () -> Layout) -> StrategyResult? {
         guard let outline = document.outline, !document.pages.isEmpty else { return nil }
         let pageCount = document.pages.count
         var warnings: [String] = []
@@ -73,7 +78,7 @@ public struct OutlineStrategy: ChapterStrategy {
         guard kept.count >= max(Self.minEntries, pageCount / Self.maxPagesPerEntry) else { return nil }
 
         // Positions.
-        let layout = Layout(document)
+        let layout = makeLayout()
         let contentsPages = Set(TOCLocator().locate(in: document) ?? [])
         var starts: [ChapterStart] = []
         for (i, e) in kept.enumerated() {

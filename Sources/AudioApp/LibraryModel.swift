@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Observation
 import OSLog
 import UniformTypeIdentifiers
@@ -52,6 +53,8 @@ final class LibraryModel {
     private var queue: [URL] = []
     /// Caches filled while views draw, so not observed: a write during `body` would redraw every reader again.
     @ObservationIgnored private var covers: [UUID: NSImage] = [:]
+    /// Cover decodes in flight, so simultaneous requests for one book share a single load.
+    @ObservationIgnored private var coverLoads: [UUID: Task<CGImage?, Never>] = [:]
     @ObservationIgnored private var chapterIDCache: [UUID: [UUID]] = [:]
     /// The last book document loaded for a detail page, so reopening it skips decoding the whole JSON again.
     @ObservationIgnored private var lastDocument: (id: UUID, document: ExtractedDocument)?
@@ -74,6 +77,37 @@ final class LibraryModel {
         guard let image = NSImage(contentsOf: store.coverURL(for: id)) else { return nil }
         covers[id] = image
         return image
+    }
+
+    /// The cover if it is already loaded; never touches the disk.
+    func cachedCover(for id: UUID) -> NSImage? { covers[id] }
+
+    /// The cover, read and decoded off the main actor. Nil when the file is missing or unreadable,
+    /// or when the book was removed while loading.
+    func loadCover(for id: UUID) async -> NSImage? {
+        if let image = covers[id] { return image }
+        let load: Task<CGImage?, Never>
+        if let running = coverLoads[id] {
+            load = running
+        } else {
+            guard books.contains(where: { $0.id == id }) else { return nil }
+            let url = store.coverURL(for: id)
+            load = Task.detached(priority: .userInitiated) { Self.decodeCover(at: url) }
+            coverLoads[id] = load
+        }
+        let cgImage = await load.value
+        // Every waiter gets here; the first one finishes the load and the rest find the cache filled.
+        if coverLoads[id] == load { coverLoads[id] = nil }
+        if let image = covers[id] { return image }
+        guard let cgImage, books.contains(where: { $0.id == id }) else { return nil }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        covers[id] = image
+        return image
+    }
+
+    private nonisolated static func decodeCover(at url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     /// Stable chapter ids for a detection result, computed once per book (one SHA-256 per chapter).
@@ -252,6 +286,8 @@ final class LibraryModel {
         path.removeAll { $0 == id }
         books.removeAll { $0.id == id }
         covers[id] = nil
+        coverLoads[id]?.cancel()
+        coverLoads[id] = nil
         chapterIDCache[id] = nil
         if lastDocument?.id == id { lastDocument = nil }
         detections[id] = nil

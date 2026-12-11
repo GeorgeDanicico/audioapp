@@ -304,6 +304,55 @@ struct FurnitureFilterTests {
         }
     }
 
+    // MARK: - Stored heading keys
+
+    private func notesDocument(withHeading: Bool) -> ExtractedDocument {
+        var pages = (0..<4).map { bodyPage(number: "\($0 + 1)") }
+        var first = PageBuilder()
+        if withHeading { first.heading("Notes", y: 100) }
+        first.paragraph((1...8).map { "\($0)  A note about something in the text." }, top: 140, pitch: 11, size: 9)
+        first.pageNumber("5")
+        pages.append(first)
+        for n in 0..<2 {
+            var p = PageBuilder()
+            p.header("NOTES")
+            p.paragraph((1...8).map { "\($0 + 8 * (n + 1))  Another note here." }, top: 100, pitch: 11, size: 9)
+            p.pageNumber("\(6 + n)")
+            pages.append(p)
+        }
+        return DocumentBuilder.document(layoutPages: pages)
+    }
+
+    @Test func storedHeadingKeysGiveTheSameResultAsScanning() {
+        let doc = notesDocument(withHeading: true)
+        let lines = (4..<7).flatMap { doc.pages[$0].lines }.filter { $0.text != "Notes" }
+        let profiled = LayoutProfiler().profile(doc)
+        #expect(profiled.headingKeys?.contains("notes") == true)
+        #expect(profiled.headingKeys == profiled.headingKeys?.sorted())
+        var scanned = profiled
+        scanned.headingKeys = nil
+        for title in ["Notes", nil] as [String?] {
+            let a = FurnitureFilter().filter(lines: lines, document: doc, layout: profiled, chapterTitle: title)
+            let b = FurnitureFilter().filter(lines: lines, document: doc, layout: scanned, chapterTitle: title)
+            #expect(a.lines == b.lines)
+            #expect(a.removed == b.removed)
+            #expect(a.removed.contains { $0.text == "NOTES" })
+        }
+    }
+
+    @Test func outlineTitleCountsEvenWithStoredHeadingKeys() {
+        var doc = notesDocument(withHeading: false)
+        let layout = LayoutProfiler().profile(doc)
+        #expect(layout.headingKeys?.contains("notes") == false)
+        let lines = (5..<7).flatMap { doc.pages[$0].lines }
+        let without = FurnitureFilter().filter(lines: lines, document: doc, layout: layout)
+        // The chapter's first line is exempt from the font/gap rule, so only the outline can drop it.
+        #expect(without.removed.filter { $0.text == "NOTES" }.count == 1)
+        doc.outline = [OutlineEntry(title: "Notes", level: 0, pageIndex: 4)]
+        let with = FurnitureFilter().filter(lines: lines, document: doc, layout: layout)
+        #expect(with.removed.filter { $0.text == "NOTES" }.count == 2)
+    }
+
     // MARK: - No positions
 
     @Test func withoutBoundsOnlyEdgeLinesAreDropped() {

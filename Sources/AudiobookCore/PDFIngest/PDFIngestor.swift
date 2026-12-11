@@ -30,26 +30,28 @@ public struct PDFIngestor: Sendable {
     /// - Throws: `IngestError` (unreadable, needsPassword, scanned, duplicate) or a file-system error.
     public func ingest(_ source: URL, bookID: UUID = UUID(),
                        knownHashes: [String: UUID] = [:]) throws -> IngestedBook {
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        try Signposts.signposter.withIntervalSignpost("Import") { () throws -> IngestedBook in
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
-        // Check before copying: a password-protected or scanned PDF never enters the container.
-        let pdf = try PDFOpener().open(source)
-        let file = try importer.importPDF(at: source, bookID: bookID, knownHashes: knownHashes)
+            // Check before copying: a password-protected or scanned PDF never enters the container.
+            let pdf = try PDFOpener().open(source)
+            let file = try importer.importPDF(at: source, bookID: bookID, knownHashes: knownHashes)
 
-        let extracted = LineExtractor().extract(pdf)
-        // Keep the lines on disk (Books/<id>/document.json) so cleanup never re-extracts.
-        do { try importer.saveDocument(extracted, bookID: file.bookID) } catch {
-            try? FileManager.default.removeItem(at: file.storedPDFURL.deletingLastPathComponent())
-            throw error
+            let extracted = LineExtractor().extract(pdf)
+            // Keep the lines on disk (Books/<id>/document.json) so cleanup never re-extracts.
+            do { try importer.saveDocument(extracted, bookID: file.bookID) } catch {
+                try? FileManager.default.removeItem(at: file.storedPDFURL.deletingLastPathComponent())
+                throw error
+            }
+            // Measured once per book; a failure here is not fatal (cleanup profiles again on first use).
+            try? importer.saveLayout(LayoutProfiler().profile(extracted), bookID: file.bookID)
+            var metadata = MetadataExtractor().extract(from: pdf, extracted: extracted, fileURL: source)
+            let isbns = ISBNFinder().findISBNs(in: extracted.pages)
+            metadata.isbn = isbns.first
+            let cover = CoverRenderer().coverPNG(for: pdf)
+
+            return IngestedBook(file: file, metadata: metadata, isbns: isbns, coverPNG: cover, document: extracted)
         }
-        // Measured once per book; a failure here is not fatal (cleanup profiles again on first use).
-        try? importer.saveLayout(LayoutProfiler().profile(extracted), bookID: file.bookID)
-        var metadata = MetadataExtractor().extract(from: pdf, extracted: extracted, fileURL: source)
-        let isbns = ISBNFinder().findISBNs(in: extracted.pages)
-        metadata.isbn = isbns.first
-        let cover = CoverRenderer().coverPNG(for: pdf)
-
-        return IngestedBook(file: file, metadata: metadata, isbns: isbns, coverPNG: cover, document: extracted)
     }
 }

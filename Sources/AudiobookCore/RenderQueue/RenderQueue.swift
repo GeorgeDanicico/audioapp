@@ -226,7 +226,9 @@ public actor RenderQueue {
                 throw RenderError.outputFolderUnavailable(error.localizedDescription)
             }
 
-            let paragraphs = try speakList(for: chapter, bookID: item.bookID)
+            let paragraphs = try Signposts.signposter.withIntervalSignpost("Clean") {
+                try speakList(for: chapter, bookID: item.bookID)
+            }
             var state = store.loadState(item.bookID, chapterID: item.chapterID) ?? ChapterRenderState(key: key)
             if state.key != key {
                 store.removeCache(item.bookID, chapterID: item.chapterID)
@@ -248,7 +250,13 @@ public actor RenderQueue {
                 try Task.checkCancellation()
                 if running?.interruptRequested == true { return .interrupted }
                 let url = store.paragraphURL(item.bookID, chapterID: item.chapterID, index: i)
-                let audio = try await synthesizer.render(paragraph, settings: plan.settings, to: url)
+                let audio: ParagraphAudio
+                do {
+                    let signpostID = Signposts.signposter.makeSignpostID()
+                    let signpost = Signposts.signposter.beginInterval("Speak paragraph", id: signpostID)
+                    defer { Signposts.signposter.endInterval("Speak paragraph", signpost) }
+                    audio = try await synthesizer.render(paragraph, settings: plan.settings, to: url)
+                }
                 // State may have changed during the await: save first (the audio is good), then look again.
                 state.paragraphs[i] = audio
                 try store.saveState(state, bookID: item.bookID, chapterID: item.chapterID)
@@ -272,8 +280,14 @@ public actor RenderQueue {
             let metadata = ChapterAudioMetadata(title: chapter.title, bookTitle: plan.bookTitle, author: plan.author,
                                                 trackNumber: key.trackNumber, trackCount: key.trackCount,
                                                 coverImage: covers[item.bookID])
-            let assembled = try await assembler.assemble(parts: parts, metadata: metadata, settings: plan.settings,
-                                                         to: destination)
+            let assembled: AssembledChapter
+            do {
+                let signpostID = Signposts.signposter.makeSignpostID()
+                let signpost = Signposts.signposter.beginInterval("Assemble", id: signpostID)
+                defer { Signposts.signposter.endInterval("Assemble", signpost) }
+                assembled = try await assembler.assemble(parts: parts, metadata: metadata, settings: plan.settings,
+                                                          to: destination)
+            }
             // The file is complete: finish the bookkeeping even if a cancel arrived meanwhile.
             if running?.cancelled != true { emit(.rendering(progress: 1.0), for: item) }
 

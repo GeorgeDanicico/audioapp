@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import AudiobookCore
 
@@ -6,12 +7,14 @@ struct OverviewTab: View {
     let book: LibraryBook
     @State private var isLookingUp = false
     @State private var lookupChanges: [String]?
+    @State private var loadedCover: (id: UUID, image: NSImage)?
 
     var body: some View {
         ScrollView {
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 16) {
-                    CoverView(image: library.cover(for: book.id))
+                    CoverView(image: library.cachedCover(for: book.id)
+                              ?? (loadedCover?.id == book.id ? loadedCover?.image : nil))
                         .frame(width: 220)
                     HStack(spacing: 6) {
                         Chip(text: "\(book.pageCount) pages", icon: "doc.text")
@@ -79,6 +82,11 @@ struct OverviewTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
+        .task(id: book.id) {
+            guard library.cachedCover(for: book.id) == nil,
+                  let image = await library.loadCover(for: book.id) else { return }
+            loadedCover = (book.id, image)
+        }
     }
 
     private func sectionTitle(_ title: String, icon: String) -> some View {
