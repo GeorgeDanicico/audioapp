@@ -229,10 +229,10 @@ The [Releases](https://github.com/GeorgeDanicico/audioapp/releases) page shows a
 If the page has no version, build the app from the source code.
 
 1. Open the [Releases](https://github.com/GeorgeDanicico/audioapp/releases) page.
-2. Download the `AudioApp` zip file of the latest version.
-3. Open the zip file.
-4. Move `AudioApp` to your **Applications** folder.
-5. Open the app. macOS blocks the first start, because Apple did not notarize the app.
+2. Download the `.dmg` file of the latest version.
+3. Open the `.dmg` file.
+4. Drag **AudioApp** onto the **Applications** folder in the window.
+5. Open the app from your **Applications** folder. macOS blocks the first start, because Apple did not notarize the app.
 6. Open **System Settings** and click **Privacy & Security**.
 7. Find the message about AudioApp and click **Open Anyway**.
 
