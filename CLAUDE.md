@@ -2,7 +2,7 @@
 
 Guidance for agents working in this repository. Read "Where to work" first: it maps a requirement to the folder that owns it.
 
-AudioApp is a native macOS 26 app (Swift 6, SwiftUI, Apple Silicon) that turns a text PDF into an audiobook, one `.m4a` per chapter, and plays it in a built-in player with a menu bar control. Everything runs on the Mac; the only network call is an optional Open Library lookup.
+AudioApp is a native macOS 26 app (Swift 6, SwiftUI, Apple Silicon) that turns a text PDF into an audiobook, one `.m4a` per chapter, and plays it in a built-in player with a menu bar control. Everything runs on the Mac; the only network calls are the one-time Kokoro model download from Hugging Face and an optional Open Library lookup.
 
 ## Commands
 
@@ -39,7 +39,7 @@ PDFIngest -> ChapterDetection -> TextCleaning -> RenderQueue (Speech -> Encoding
 | `PDFIngest` | Opening and copying the PDF, text lines with fonts, title/author/ISBN, cover. `Lookup/` is the Open Library client | `PDFIngestor`, `BookLookup` | `ExtractedDocument`, `LineRecord`, `BookMetadata` |
 | `ChapterDetection` | Finding chapter starts, ranges and kinds. Strategies in order: bookmarks, printed contents, fixed chunks | `ChapterDetector` | `DetectedChapter`, `DetectionResult`, `ChapterRange`, `TextPosition` |
 | `TextCleaning` | Removing headers, footers and footnotes; joining lines and hyphens; splitting sentences | `TextCleaner` | `CleanedChapter`, `CleanedParagraph`, `Sentence`, `BookLayout` |
-| `Speech` | Voices, rewriting text for the ear, speaking one paragraph to a file, trimming silence | `SpeechRenderer`, `VoiceCatalog`, `SpeechTextShaper` | `VoiceInfo` |
+| `Speech` | Voices, rewriting text for the ear, speaking one paragraph to a file, trimming silence | `VoiceRouter` (picks `KokoroRenderer` or `SpeechRenderer` by voice), `KokoroEngine` (model download and loading), `VoiceCatalog`, `SpeechTextShaper` | `VoiceInfo` |
 | `Encoding` | Joining paragraph audio into one tagged AAC `.m4a`, loudness | `AudioEncoder` | - |
 | `RenderQueue` | Order, priority, cancel and resume of renders; saved progress. **Also owns the contracts** that `Speech` and `Encoding` implement | `RenderQueue` (actor) | `RenderSettings`, `BookRenderPlan`, `ChapterRenderStatus`, `ChapterTimings`, `RenderError` |
 | `Playback` | Playing files, mapping time to text position, saving position, sleep timer | `PlaybackEngine`, `PositionMapper`, `PositionStore` | `PlaybackPosition`, `BookPlaybackState` |

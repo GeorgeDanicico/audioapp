@@ -17,7 +17,7 @@
 </div>
 
 The app finds the chapters of the book and makes one audio file for each chapter.
-The voices of your Mac read the text.
+Natural [Kokoro](#kokoro-voices) voices read the text on your Mac. You can also use the Apple voices.
 A player in the app plays the files and keeps your position in each book.
 
 ## Functions
@@ -29,6 +29,7 @@ A player in the app plays the files and keeps your position in each book.
 | [Chapters](#chapters) | Finds the chapters and lets you select them |
 | [Create the audiobook](#create-the-audiobook) | Makes one M4A file for each chapter |
 | [Voice and speed](#voice-and-speed) | Sets the voice that reads the book |
+| [Kokoro voices](#kokoro-voices) | Reads the book with a natural voice |
 | [Advanced Audio](#advanced-audio) | Adjusts the text, the pauses and the sound |
 | [Player](#player) | Plays the audiobook and keeps your position |
 | [Menu bar and media keys](#menu-bar-and-media-keys) | Controls the player from other apps |
@@ -162,10 +163,27 @@ To use a different output folder:
 2. Select a voice from the **Voice** menu.
 3. Move the **Speed** slider to make the voice slower or faster.
 
-The menu shows the English voices on your Mac. The voices with the best quality are first.
+The menu has two groups of voices:
+
+| | Natural voices (Kokoro) | Apple voices |
+| --- | --- | --- |
+| **Voices** | 15 English voices, American and British. The default is **Heart**. | The English voices on your Mac |
+| **Speech engine** | The [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) model | The speech function of macOS |
+| **Before the first use** | One download of about 1 GB | No download is necessary |
+| **Speed** | Yes | Yes |
+| **Pitch** | No | Yes |
+
 A new voice or speed applies only to audiobooks that you create after the change.
 
-Premium voices sound more natural. To install them, obey the instructions on the **Voice** card.
+### Kokoro voices
+
+Kokoro-82M is an open text-to-speech model with 82 million parameters. The app uses it for the natural voices.
+
+- **Model**: the app uses the [Core ML version](https://huggingface.co/FluidInference/kokoro-82m-coreml) of the model. The [FluidAudio](https://github.com/FluidInference/FluidAudio) package operates it.
+- **Download**: the app downloads the model from Hugging Face when it uses a Kokoro voice for the first time. You can also click **Download** on the **Voice** card.
+- **Delete**: to get the disk space back, click **Delete** on the **Voice** card.
+- **Voices**: the app has the English voices with grade C or higher on the [Kokoro voice list](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
+- **Sentences**: Kokoro reads one sentence at a time. Thus the app knows the exact start of each sentence.
 
 ### Advanced Audio
 
@@ -181,7 +199,7 @@ The app has recommended values for the text, the pauses and the sound. To change
 
 | Card | What you can change |
 | --- | --- |
-| **Reading** | How the voice reads abbreviations, Roman numerals and dashes, and the pitch of the voice |
+| **Reading** | How the voice reads abbreviations, Roman numerals and dashes, and the pitch of the voice (Apple voices only) |
 | **Pauses** | The silence after headings, between paragraphs, and at the start and end of a chapter |
 | **Sound** | The loudness, the sample rate and the bit rate |
 
@@ -222,6 +240,7 @@ The media keys on your keyboard and the controls in Control Center also operate 
 ## Install
 
 You must have a Mac with Apple silicon and macOS 26 or later.
+For the Kokoro voices, you must also have about 1 GB of free disk space and an internet connection for the download.
 
 ### Download the app
 
@@ -275,7 +294,8 @@ The Command Line Tools are sufficient. Xcode is optional.
 ## Privacy
 
 - The app does all the work on your Mac. It does not send your PDF files or your audio files to a server.
-- The app uses the network only when you click **Look up online**.
+- The app uses the network only to download the Kokoro model and when you click **Look up online**.
+- The model download comes from [Hugging Face](https://huggingface.co/FluidInference/kokoro-82m-coreml). The app does not send the text of your books.
 - **Look up online** sends the ISBN of the book to [Open Library](https://openlibrary.org). It can also send the title and the author.
 - The app operates in the macOS sandbox. It can use only its private folder and the files and folders that you select.
 
@@ -315,3 +335,7 @@ SwiftData needs a macro plugin that is not in the Command Line Tools.
 ## License
 
 AudioApp has the [MIT license](LICENSE).
+The Kokoro-82M model and its Core ML version have the Apache 2.0 license.
+
+The FluidAudio package also contains a LuxTTS word list that was made with eSpeak NG (GPL-3.0).
+Kokoro does not use this list, and `scripts/build-app.sh` does not put it in the app.

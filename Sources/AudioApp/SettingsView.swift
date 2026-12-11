@@ -130,11 +130,12 @@ struct StorageSettingsPage: View {
 
 // MARK: - Pieces
 
-/// Voice picker and speech rate for new audiobooks.
+/// Voice picker, the Kokoro model download and speech rate for new audiobooks.
 private struct VoiceCard: View {
     let render: RenderModel
     /// Loaded off the main thread: listing system voices is slow, and slower while a render is speaking.
     @State private var voices: [VoiceInfo]?
+    @State private var kokoro = KokoroModelStatus()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -142,17 +143,24 @@ private struct VoiceCard: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Theme.accent)
 
-            if let voices, voices.isEmpty {
-                Text("No English voice is installed. Add one in System Settings → Accessibility → Spoken Content.")
-                    .foregroundStyle(Theme.inkSecondary)
-            } else if let voices {
+            if let voices {
                 HStack {
                     Text("Voice").font(.system(size: 14, weight: .semibold))
                     Spacer()
                     Picker("Voice", selection: voiceBinding) {
-                        ForEach(voices) { voice in
-                            Text("\(voice.name) · \(voice.language) · \(qualityName(voice.quality))")
-                                .tag(voice.identifier)
+                        Section("Natural voices (Kokoro)") {
+                            ForEach(voices.filter { $0.engine == .kokoro }) { voice in
+                                Text("\(voice.name) · \(accent(voice.language))").tag(voice.identifier)
+                            }
+                        }
+                        let apple = voices.filter { $0.engine == .apple }
+                        if !apple.isEmpty {
+                            Section("Apple voices") {
+                                ForEach(apple) { voice in
+                                    Text("\(voice.name) · \(voice.language) · \(qualityName(voice.quality))")
+                                        .tag(voice.identifier)
+                                }
+                            }
                         }
                     }
                     .labelsHidden()
@@ -165,6 +173,8 @@ private struct VoiceCard: View {
                     ProgressView().controlSize(.small)
                 }
             }
+
+            modelRow
 
             HStack(spacing: 12) {
                 Text("Speed").font(.system(size: 14, weight: .semibold))
@@ -181,14 +191,49 @@ private struct VoiceCard: View {
                     .disabled(render.speechRate == 0.5)
             }
 
-            Text("Voice and speed apply to audiobooks you create from now on. For more natural voices, install Premium voices in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices.")
+            Text("Voice and speed apply to audiobooks you create from now on. Natural voices run on this Mac with the Kokoro model; nothing is sent online after the one-time download.")
                 .font(.callout).foregroundStyle(Theme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
         .task {
-            voices = await Task.detached(priority: .userInitiated) { VoiceCatalog.englishVoices() }.value
+            voices = await Task.detached(priority: .userInitiated) { VoiceCatalog.allVoices() }.value
+        }
+        .task { await kokoro.watch() }
+    }
+
+    /// Download state of the Kokoro model, with Download or Delete.
+    @ViewBuilder private var modelRow: some View {
+        HStack(spacing: 10) {
+            Text("Natural voices").font(.system(size: 14, weight: .semibold))
+            Spacer()
+            switch kokoro.state {
+            case .notInstalled:
+                Text("Not downloaded (about \(Self.size(KokoroEngine.expectedDownloadBytes)))")
+                    .foregroundStyle(Theme.inkSecondary)
+                Button("Download", systemImage: "arrow.down.circle") { kokoro.download() }
+                    .buttonStyle(.pillPrimary)
+            case .preparing:
+                // Downloading shows progress; loading an installed model (or the last compile step) shows a spinner.
+                if let fraction = kokoro.downloadFraction, fraction < 0.99 {
+                    ProgressView(value: fraction).frame(width: 140)
+                    Text("\(Self.size(kokoro.bytesOnDisk)) of \(Self.size(KokoroEngine.expectedDownloadBytes))")
+                        .monospacedDigit().foregroundStyle(Theme.inkSecondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing…").foregroundStyle(Theme.inkSecondary)
+                }
+            case .installed, .ready:
+                Text("Downloaded · \(Self.size(kokoro.bytesOnDisk))").foregroundStyle(Theme.inkSecondary)
+                Button("Delete", systemImage: "trash") { kokoro.remove() }
+                    .buttonStyle(.pillSubtle)
+                    .disabled(kokoro.isRemoving)
+            case .failed(let message):
+                Text(message).foregroundStyle(.red).lineLimit(2)
+                Button("Try Again", systemImage: "arrow.clockwise") { kokoro.download() }
+                    .buttonStyle(.pill)
+            }
         }
     }
 
@@ -202,12 +247,20 @@ private struct VoiceCard: View {
         Binding(get: { Double(render.speechRate) }, set: { render.speechRate = Float($0) })
     }
 
+    private func accent(_ language: String) -> String {
+        language == "en-GB" ? "British" : "American"
+    }
+
     private func qualityName(_ quality: VoiceInfo.Quality) -> String {
         switch quality {
         case .standard: "Standard"
         case .enhanced: "Enhanced"
         case .premium: "Premium"
         }
+    }
+
+    private static func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 
