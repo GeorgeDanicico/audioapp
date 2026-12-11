@@ -1,11 +1,9 @@
-# Tests, builds and packages the app. On main it also tags the commit and publishes a GitHub Release.
+# Publishes a release only when it is started by hand: Actions > Release > Run workflow, on main. It then tests,
+# builds and packages the app, tags the commit and publishes a GitHub Release. A push to main starts nothing.
 # On a pull request everything except publishing runs, with a read-only token.
 name: Release
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
   pull_request:
     branches: [main]
     paths-ignore: ["**.md", "docs/**"]
@@ -88,7 +86,7 @@ jobs:
 
   publish:
     needs: [version, build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
