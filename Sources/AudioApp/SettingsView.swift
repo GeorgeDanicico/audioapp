@@ -210,22 +210,22 @@ private struct VoiceCard: View {
             Spacer()
             switch kokoro.state {
             case .notInstalled:
-                Text("Not downloaded (about \(Self.size(KokoroEngine.expectedDownloadBytes)))")
+                Text("Not downloaded (about \(Self.size(KokoroDownload.Route.current.downloadBytes)))")
                     .foregroundStyle(Theme.inkSecondary)
                 Button("Download", systemImage: "arrow.down.circle") { kokoro.download() }
                     .buttonStyle(.pillPrimary)
             case .preparing:
                 // Downloading shows progress; loading an installed model (or the last compile step) shows a spinner.
-                if let fraction = kokoro.downloadFraction, fraction < 0.99 {
+                if let fraction = kokoro.downloadFraction {
                     ProgressView(value: fraction).frame(width: 140)
-                    Text("\(Self.size(kokoro.bytesOnDisk)) of \(Self.size(KokoroEngine.expectedDownloadBytes))")
+                    Text("\(Self.size(kokoro.folder.downloaded)) of \(Self.size(KokoroDownload.Route.current.downloadBytes))")
                         .monospacedDigit().foregroundStyle(Theme.inkSecondary)
                 } else {
                     ProgressView().controlSize(.small)
                     Text("Preparing…").foregroundStyle(Theme.inkSecondary)
                 }
             case .installed, .ready:
-                Text("Downloaded · \(Self.size(kokoro.bytesOnDisk))").foregroundStyle(Theme.inkSecondary)
+                Text("Downloaded · \(Self.size(kokoro.folder.onDisk)) on disk").foregroundStyle(Theme.inkSecondary)
                 Button("Delete", systemImage: "trash") { kokoro.remove() }
                     .buttonStyle(.pillSubtle)
                     .disabled(kokoro.isRemoving)

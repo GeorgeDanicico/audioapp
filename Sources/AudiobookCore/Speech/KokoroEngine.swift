@@ -1,8 +1,8 @@
 import FluidAudio
 import Foundation
 
-/// Owns the Kokoro-82M model: downloads it on first use (about 1 GB from Hugging Face, kept in
-/// `Application Support/AudioApp/Models/Kokoro`), loads it once, and removes it on request.
+/// Owns the Kokoro-82M model: downloads it on first use from Hugging Face (`KokoroDownload` has the size), keeps it in
+/// `Application Support/AudioApp/Models/Kokoro`, loads it once, and removes it on request.
 /// One shared instance; every renderer and Settings use `KokoroEngine.shared`.
 public actor KokoroEngine {
     public static let shared = KokoroEngine()
@@ -18,9 +18,6 @@ public actor KokoroEngine {
         case ready
         case failed(String)
     }
-
-    /// Approximate download size, for progress and Settings text.
-    public static let expectedDownloadBytes: Int64 = 1_040_000_000
 
     public let directory: URL
     private var manager: KokoroAneManager?
@@ -48,10 +45,13 @@ public actor KokoroEngine {
         return FileManager.default.fileExists(atPath: markerURL.path) ? .installed : .notInstalled
     }
 
-    /// Bytes on disk in the model folder (grows while downloading).
-    public nonisolated func bytesOnDisk() -> Int64 {
-        Self.folderSize(directory)
+    /// Size of the model folder (grows while downloading, and again when Core ML compiles the model).
+    public nonisolated func folderSize() -> KokoroDownload.FolderSize {
+        KokoroDownload.measure(directory)
     }
+
+    /// Bytes on disk in the model folder.
+    public nonisolated func bytesOnDisk() -> Int64 { folderSize().onDisk }
 
     /// Downloads the model when missing, then loads it. Concurrent callers share one load.
     @discardableResult
@@ -90,15 +90,5 @@ public actor KokoroEngine {
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
         }
-    }
-
-    static func folderSize(_ url: URL) -> Int64 {
-        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey],
-                                                          options: [], errorHandler: { _, _ in true }) else { return 0 }
-        var total: Int64 = 0
-        for case let file as URL in walker {
-            total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-        }
-        return total
     }
 }
