@@ -30,6 +30,7 @@ A player in the app plays the files and keeps your position in each book.
 | [Create the audiobook](#create-the-audiobook) | Makes one M4A file for each chapter |
 | [Voice and speed](#voice-and-speed) | Sets the voice that reads the book |
 | [Kokoro voices](#kokoro-voices) | Reads the book with a natural voice |
+| [Compare the voices](#compare-the-voices) | Gives samples and rendering times |
 | [Advanced Audio](#advanced-audio) | Adjusts the text, the pauses and the sound |
 | [Player](#player) | Plays the audiobook and keeps your position |
 | [Menu bar and media keys](#menu-bar-and-media-keys) | Controls the player from other apps |
@@ -169,7 +170,7 @@ The menu has two groups of voices:
 | --- | --- | --- |
 | **Voices** | 15 English voices, American and British. The default is **Heart**. | The English voices on your Mac |
 | **Speech engine** | The [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) model | The speech function of macOS |
-| **Before the first use** | One download of about 1 GB | No download is necessary |
+| **Before the first use** | One download of about 0.7 GB | No download is necessary |
 | **Speed** | Yes | Yes |
 | **Pitch** | No | Yes |
 
@@ -184,6 +185,52 @@ Kokoro-82M is an open text-to-speech model with 82 million parameters. The app u
 - **Delete**: to get the disk space back, click **Delete** on the **Voice** card.
 - **Voices**: the app has the English voices with grade C or higher on the [Kokoro voice list](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
 - **Sentences**: Kokoro reads one sentence at a time. Thus the app knows the exact start of each sentence.
+- **Requirements**: see [Requirements](#requirements).
+
+### Compare the voices
+
+#### Samples
+
+Each sample is the same 54 words from *Meditations*, Book II, with the recommended settings of the app.
+
+| Kokoro voice | Language | Length | Sample |
+| --- | --- | --- | --- |
+| **Heart** (default) | American English | 20 s | [Open the file](docs/samples/kokoro-heart-en-US.m4a) |
+| **Michael** | American English | 22 s | [Open the file](docs/samples/kokoro-michael-en-US.m4a) |
+| **Emma** | British English | 19 s | [Open the file](docs/samples/kokoro-emma-en-GB.m4a) |
+| **George** | British English | 22 s | [Open the file](docs/samples/kokoro-george-en-GB.m4a) |
+
+GitHub does not play these files on the page. Download the file and then play it.
+
+There are no samples of the Apple voices here. The macOS license lets you use the system voices only for personal, non-commercial use, and it does not let you publish recordings of them.
+To hear the same text with the Apple voices on your Mac, [make the samples](Spikes/VoiceBenchmark/RESULTS.md#make-the-samples).
+
+#### Rendering times
+
+These times are from one Mac: Apple M5, 32 GB of memory, macOS 27.2.1, on battery power. Other Macs can give different times.
+The text has 502 words from *Meditations*. The sample rate is 22,050 Hz.
+A speed of 20× means that the app makes 20 minutes of audio in 1 minute.
+
+| Voice | Type | Audio length | Time to make it | Speed |
+| --- | --- | --- | --- | --- |
+| **Heart** | Kokoro, American | 154.8 s | 7.7 s | 20× |
+| **Michael** | Kokoro, American | 168.8 s | 8.8 s | 19× |
+| **Emma** | Kokoro, British | 145.1 s | 7.0 s | 21× |
+| **George** | Kokoro, British | 167.3 s | 8.6 s | 19× |
+| **Ava** | Apple Premium, American | 159.9 s | 2.4 s | 66× |
+| **Evan** | Apple Enhanced, American | 142.0 s | 1.6 s | 91× |
+| **Samantha** | Apple compact, American | 144.8 s | 1.5 s | 96× |
+| **Jamie** | Apple Premium, British | 152.6 s | 2.3 s | 66× |
+| **Daniel** | Apple compact, British | 152.9 s | 1.5 s | 99× |
+
+Each time is the median of 5 runs. The slowest and the fastest run of a voice differ by 1 percent or less.
+
+- **Text**: the speed changes with the length of the sentences. With shorter sentences, Heart has a speed of 27.5× and Ava has a speed of 43.5×.
+- **Model load**: the model loads in 0.1 to 0.3 seconds each time that you open the app.
+- **First use**: after the download, macOS prepares the model for your Mac one time. This adds about 90 seconds in total to the load and the first chapters.
+- **Full book (an estimate, not a measurement)**: 100,000 words with Heart take 20 to 26 minutes and give 8 to 9 hours of audio. With Ava, they take 8 to 13 minutes.
+
+The [benchmark results](Spikes/VoiceBenchmark/RESULTS.md) give all the numbers, the calculation and the command to measure your Mac.
 
 ### Advanced Audio
 
@@ -239,8 +286,18 @@ The media keys on your keyboard and the controls in Control Center also operate 
 
 ## Install
 
-You must have a Mac with Apple silicon and macOS 26 or later.
-For the Kokoro voices, you must also have about 1 GB of free disk space and an internet connection for the download.
+### Requirements
+
+| | All voices | Kokoro voices also need |
+| --- | --- | --- |
+| **macOS** | 26 or later | If possible, do not use 26.4 or 26.5. FluidAudio reports that an error in these versions of macOS can [stop the app](https://github.com/FluidInference/FluidAudio/issues/844), and that 26.6 corrects it. |
+| **Chip** | Apple silicon | No other requirement is known. We measured only an M5. |
+| **Memory** | No minimum is known | The speech part of the app uses up to 1.2 GB. We measured this on a Mac with 32 GB, and did not test a Mac with less memory. |
+| **Disk space** | 26 MB for the app, and about 30 MB for each hour of audio | About 2.1 GB: 1.4 GB for the model and 0.7 GB for files that macOS makes from it |
+| **Network** | Not necessary | One download of about 0.7 GB. Each voice is one more download of 0.5 MB when you use it for the first time. Then no connection is necessary. |
+
+The numbers for the model are from macOS 27.2.1. On macOS 26, the app uses different parts of the model: the download is smaller, and the times and the memory can be different.
+The [benchmark results](Spikes/VoiceBenchmark/RESULTS.md#requirements) tell you where each number comes from.
 
 ### Download the app
 
@@ -324,7 +381,7 @@ You can also open `Package.swift` in Xcode.
 | `Resources/` | The app icon, `Info.plist` and the sandbox permissions |
 | `scripts/` | The scripts that build, run and test the app |
 | `docs/` | The design document and the plans |
-| `Spikes/` | Small experiments that the app does not use |
+| `Spikes/` | Small experiments and the voice benchmark. The app does not use them. |
 
 - [CLAUDE.md](CLAUDE.md) tells you where to make a change and which rules to obey.
 - [docs/DESIGN.md](docs/DESIGN.md) gives the reasons for the design. Some functions in it are not in the app.
