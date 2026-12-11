@@ -195,12 +195,12 @@ Each sample is the same 54 words from *Meditations*, Book II, with the recommend
 
 | Kokoro voice | Language | Length | Sample |
 | --- | --- | --- | --- |
-| **Heart** (default) | American English | 20 s | [Open the file](docs/samples/kokoro-heart-en-US.m4a) |
-| **Michael** | American English | 22 s | [Open the file](docs/samples/kokoro-michael-en-US.m4a) |
-| **Emma** | British English | 19 s | [Open the file](docs/samples/kokoro-emma-en-GB.m4a) |
-| **George** | British English | 22 s | [Open the file](docs/samples/kokoro-george-en-GB.m4a) |
+| **Heart** (default) | American English | 20 s | [Download](docs/samples/kokoro-heart-en-US.m4a?raw=true) |
+| **Michael** | American English | 22 s | [Download](docs/samples/kokoro-michael-en-US.m4a?raw=true) |
+| **Emma** | British English | 19 s | [Download](docs/samples/kokoro-emma-en-GB.m4a?raw=true) |
+| **George** | British English | 22 s | [Download](docs/samples/kokoro-george-en-GB.m4a?raw=true) |
 
-GitHub does not play these files on the page. Download the file and then play it.
+GitHub cannot play these files on the page. Download a file and then play it.
 
 There are no samples of the Apple voices here. The macOS license lets you use the system voices only for personal, non-commercial use, and it does not let you publish recordings of them.
 To hear the same text with the Apple voices on your Mac, [make the samples](Spikes/VoiceBenchmark/RESULTS.md#make-the-samples).
