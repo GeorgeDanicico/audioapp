@@ -55,6 +55,41 @@ struct SpeechTextShaperTests {
             #expect(shaped.text.contains(needle), "\(needle) not in \(shaped.text)")
         }
     }
+
+    @Test func middleInitialsLoseTheirPeriod() {
+        #expect(SpeechTextShaper.shape("“Jesse L. Livermore, the operator, is missing,” it said.")
+                == "“Jesse L Livermore, the operator, is missing,” it said.")
+        #expect(SpeechTextShaper.shape("J. P. Morgan lent it.") == "J P Morgan lent it.")
+        // Not a lone initial, or the next word is not capitalized: left alone.
+        #expect(SpeechTextShaper.shape("The U.S. Army came.") == "The U.S. Army came.")
+        #expect(SpeechTextShaper.shape("Plan B. then failed.") == "Plan B. then failed.")
+    }
+
+    @Test func openingSingleQuoteBecomesAnApostrophe() {
+        #expect(SpeechTextShaper.shape("Having an ‘edge’ and surviving.") == "Having an 'edge’ and surviving.")
+        // Apostrophes inside words are not touched.
+        #expect(SpeechTextShaper.shape("We’re told ‘no’.") == "We’re told 'no’.")
+    }
+
+    @Test func readAndLivesAreRespelledAsTheVerb() {
+        #expect(SpeechTextShaper.shape("I had read it. Read it now.") == "I had red it. Read it now.")
+        #expect(SpeechTextShaper.shape("It was READ aloud.") == "It was red aloud.")
+        #expect(SpeechTextShaper.shape("She lives here; their lives changed.") == "She livs here; their lives changed.")
+        #expect(SpeechTextShaper.shape("I will read it.") == "I will read it.")
+    }
+
+    @Test func sentencesAndChunksAreShapedAlike() {
+        let text = "Nassim Taleb put it this way: “Having an ‘edge’ and surviving are two different things.” "
+            + "Jesse L. Livermore had read the tape."
+        let paragraph = SentenceSplitter().split(DraftParagraph(text: text), startIndex: 0)
+        let shaped = SpeechTextShaper.shape(paragraph)
+        #expect(shaped.sentences.count == 2)
+        for sentence in shaped.sentences {
+            #expect(shaped.text.contains(sentence.text), "\(sentence.text) not in \(shaped.text)")
+            #expect(!sentence.chunks.joined(separator: " ").contains("‘"))
+        }
+        #expect(shaped.sentences.last?.text == "Jesse L Livermore had red the tape.")
+    }
 }
 
 @Suite("RenderSettings decoding")

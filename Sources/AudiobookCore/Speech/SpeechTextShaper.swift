@@ -4,7 +4,10 @@ import Foundation
 ///
 /// Rules, in order: citation marks are dropped; `&` becomes "and"; common abbreviations are spelled out;
 /// number ranges ("1914–1918") read "to"; dashes become a comma pause; "..." becomes an ellipsis; Roman
-/// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits; an all-caps
+/// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits; a middle initial
+/// loses its period ("Jesse L. Livermore"), so Kokoro does not end the sentence there; an opening single
+/// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "read" after
+/// have/was/... and "lives" after he/she/... are respelled so they are said as the verb; an all-caps
 /// paragraph becomes title case (so it is not spelled out); a heading gets a final period so it is said
 /// with a falling, finished tone.
 ///
@@ -12,7 +15,7 @@ import Foundation
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 1
+    public static let version = 2
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -22,6 +25,7 @@ public enum SpeechTextShaper {
         out.sentences = paragraph.sentences.map { sentence in
             var s = sentence
             s.text = shape(sentence.text, isHeading: false, caps: caps)
+            s.chunks = sentence.chunks.map { shape($0, isHeading: false, caps: caps) }
             return s
         }
         return out
@@ -80,6 +84,17 @@ public enum SpeechTextShaper {
         Rule(#"\b[Cc]h\.\s*(?=\d)"#, "chapter "),
         Rule(#"\bNo\.\s*(?=\d)"#, "number "),
         Rule(#"\bca\.\s*(?=\d)"#, "circa "),
+        // A single capital initial before a capitalized word ("Jesse L. Livermore", "J. P. Morgan"), the same
+        // case `SentenceSplitter` keeps inside one sentence: Kokoro would end the sentence at the period and
+        // start the name after it cold.
+        Rule(#"(?<=^|[\s“‘"'(\[])(\p{Lu})\.(?=\s+\p{Lu})"#, "$1"),
+        // Kokoro's normalizer deletes the space before an opening single quote ("an ‘edge’" → "an‘edge’"),
+        // which reads as one unknown word.
+        Rule("‘", "'"),
+        // Heteronyms a neighbor decides: the past participle "read" and the verb "lives".
+        Rule(#"\b((?:have|has|had|having|was|were|been|being|is|are|be)\s+)read\b"#, "$1red",
+             options: .caseInsensitive),
+        Rule(#"\b((?:he|she|it|who|one)\s+)lives\b"#, "$1livs", options: .caseInsensitive),
         // Ranges before dashes, so "1914–1918" reads "1914 to 1918".
         // En dash only: hyphens between digits are often dates or codes ("2023-05-01").
         Rule(#"(\d)\s*–\s*(\d)"#, "$1 to $2"),

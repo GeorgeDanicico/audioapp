@@ -7,6 +7,11 @@ import Foundation
 public actor KokoroEngine {
     public static let shared = KokoroEngine()
 
+    /// Part of every Kokoro chapter's render key. Bump it whenever the engine's output changes (its settings,
+    /// `KokoroPronunciations`), so chapters rendered before are rendered again.
+    /// 1: full-precision vocoder and the pronunciation table.
+    public static let version = 1
+
     public enum State: Sendable, Equatable {
         /// Not downloaded yet.
         case notInstalled
@@ -63,8 +68,13 @@ public actor KokoroEngine {
         let task = Task { () throws -> KokoroAneManager in
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let manager = KokoroAneManager(defaultVoice: KokoroVoices.packName(KokoroVoices.defaultIdentifier),
-                                           directory: directory, version: .v3)
+                                           directory: directory, version: .v3,
+                                           // The fp16 vocoder makes the first second of long sentences sound
+                                           // robotic on M5-class chips (FluidAudio #1135). Costs about 2x
+                                           // vocoder time on long sentences only.
+                                           vocoderPrecision: .float32)
             try await manager.initialize()
+            await manager.setEnglishCustomLexicon(KokoroPronunciations.english)
             try? Data(#"{"model":"kokoro-82m-coreml","version":"v3"}"#.utf8).write(to: markerURL)
             return manager
         }
