@@ -22,16 +22,19 @@ struct ChapterRenderKey: Codable, Sendable, Hashable {
     var voice: String
     /// `SpeechTextShaper.version` when `settings.shapeText` is on, else 0 (also in keys saved before it existed).
     var shaperVersion: Int = 0
+    /// `KokoroEngine.version` for a Kokoro voice, else 0 (also in keys saved before it existed).
+    var engineVersion: Int = 0
 
     init(settings: RenderSettings, range: ChapterRange, title: String, trackNumber: Int, trackCount: Int,
-         cleanerVersion: Int, voice: String, shaperVersion: Int = 0) {
+         cleanerVersion: Int, voice: String, shaperVersion: Int = 0, engineVersion: Int = 0) {
         self.settings = settings; self.range = range; self.title = title
         self.trackNumber = trackNumber; self.trackCount = trackCount
         self.cleanerVersion = cleanerVersion; self.voice = voice; self.shaperVersion = shaperVersion
+        self.engineVersion = engineVersion
     }
 
     private enum CodingKeys: String, CodingKey {
-        case settings, range, title, trackNumber, trackCount, cleanerVersion, voice, shaperVersion
+        case settings, range, title, trackNumber, trackCount, cleanerVersion, voice, shaperVersion, engineVersion
     }
 
     init(from decoder: any Decoder) throws {
@@ -44,6 +47,7 @@ struct ChapterRenderKey: Codable, Sendable, Hashable {
         cleanerVersion = try c.decode(Int.self, forKey: .cleanerVersion)
         voice = try c.decode(String.self, forKey: .voice)
         shaperVersion = try c.decodeIfPresent(Int.self, forKey: .shaperVersion) ?? 0
+        engineVersion = try c.decodeIfPresent(Int.self, forKey: .engineVersion) ?? 0
     }
 }
 

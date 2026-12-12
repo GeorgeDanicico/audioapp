@@ -345,7 +345,8 @@ public actor RenderQueue {
         return ChapterRenderKey(settings: plan.settings, range: chapter.range, title: chapter.title,
                                 trackNumber: index + 1, trackCount: plan.chapters.count,
                                 cleanerVersion: TextCleaner.version, voice: voice,
-                                shaperVersion: plan.settings.shapeText ? SpeechTextShaper.version : 0)
+                                shaperVersion: plan.settings.shapeText ? SpeechTextShaper.version : 0,
+                                engineVersion: KokoroVoices.isKokoro(voice) ? KokoroEngine.version : 0)
     }
 
     /// The finished file of the chapter when it was made with the same key and is still where it belongs.
