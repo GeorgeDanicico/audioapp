@@ -5,7 +5,8 @@ import NaturalLanguage
 /// ParagraphBuilder, HyphenJoiner, CharacterNormalizer, SentenceSplitter. See docs/MILESTONE-1.3-PLAN.md.
 public struct TextCleaner: Sendable {
     /// Bump when cleanup output changes, so cached cleaned chapters are cleaned again.
-    public static let version = 1
+    /// 2: dotted initials before a name ("J.P. Morgan") stay in one sentence.
+    public static let version = 2
 
     public init() {}
 
