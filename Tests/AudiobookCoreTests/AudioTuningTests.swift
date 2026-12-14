@@ -107,6 +107,34 @@ struct SpeechTextShaperTests {
         #expect(SpeechTextShaper.shape("It cost $20 knowing that.") == "It cost $20 knowing that.")
     }
 
+    @Test func chapterTitleNumberIsNotASentenceOfItsOwn() {
+        let title = CleanedParagraph(text: "6. Tails, You Win", sentences: [], isHeading: true)
+        #expect(SpeechTextShaper.shape(title).text == "Chapter 6: Tails, You Win.")
+        #expect(SpeechTextShaper.shape("6. Tails, You Win", isHeading: true, isTitle: true)
+            == "Chapter 6: Tails, You Win.")
+        #expect(SpeechTextShaper.shape("6", isHeading: true, isTitle: true) == "Chapter 6.")
+        #expect(SpeechTextShaper.shape("IV.", isHeading: true, isTitle: true) == "Chapter 4.")
+        #expect(SpeechTextShaper.shape("Chapter 6. Tails", isHeading: true, isTitle: true) == "Chapter 6: Tails.")
+        #expect(SpeechTextShaper.shape("Part I: The Start", isHeading: true, isTitle: true) == "Part 1: The Start.")
+        #expect(SpeechTextShaper.shape("12. MAN IN THE CAR", isHeading: true, isTitle: true)
+            == "Chapter 12: Man in the Car.")
+        // A heading inside a chapter keeps its number, without the full stop.
+        #expect(SpeechTextShaper.shape("2. Low rates", isHeading: true) == "2: Low rates.")
+        // Not a numbered heading.
+        #expect(SpeechTextShaper.shape("7 Habits of Success", isHeading: true, isTitle: true) == "7 Habits of Success.")
+        #expect(SpeechTextShaper.shape("C. Glossary", isHeading: true, isTitle: true) == "C Glossary.")
+        #expect(SpeechTextShaper.shape("1984", isHeading: true, isTitle: true) == "1984.")
+        // Prose is untouched.
+        #expect(SpeechTextShaper.shape("6. Tails, You Win") == "6. Tails, You Win")
+    }
+
+    @Test func headingSentencesAreShapedAsTheHeading() {
+        let heading = SentenceSplitter().split(DraftParagraph(text: "3. Never Enough", isHeading: true), startIndex: 0)
+        let shaped = SpeechTextShaper.shape(heading)
+        #expect(shaped.text == "3: Never Enough.")
+        #expect(shaped.sentences.map(\.text) == ["3: Never Enough."])
+    }
+
     @Test func sentencesAndChunksAreShapedAlike() {
         let text = "Nassim Taleb put it this way: “Having an ‘edge’ and surviving are two different things.” "
             + "Jesse L. Livermore had read the tape."

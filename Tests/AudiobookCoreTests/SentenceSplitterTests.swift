@@ -59,6 +59,17 @@ import Testing
         #expect(tolkien.map(\.text) == ["It was written by J. R. R. Tolkien in the end.", "Next."])
     }
 
+    @Test func dottedInitialsStayWithTheName() {
+        let morgan = split("J.P. Morgan Asset Management once published the data. Next.").sentences
+        #expect(morgan.map(\.text) == ["J.P. Morgan Asset Management once published the data.", "Next."])
+        let berkeley = split("He studied literature at U.C. Berkeley. Then he left.").sentences
+        #expect(berkeley.map(\.text) == ["He studied literature at U.C. Berkeley.", "Then he left."])
+        // Before a common sentence opener they still end it.
+        #expect(!SentenceSplitter.endsWithContinuingAbbreviation("He moved to the U.S.", next: "The rest is history."))
+        #expect(SentenceSplitter.endsWithContinuingAbbreviation("He studied at U.C.", next: "Berkeley."))
+        #expect(split("He moved to the U.S. and stayed.").sentences.count == 1)
+    }
+
     @Test func etcEndsSentenceBeforeCapital() {
         let s = split("We bought apples, pears, etc. and left. Then we slept.").sentences
         #expect(s.count == 2)

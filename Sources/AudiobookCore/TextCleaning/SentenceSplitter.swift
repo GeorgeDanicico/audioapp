@@ -108,8 +108,26 @@ public struct SentenceSplitter: Sendable {
         if chars.count == 2, chars[1] == ".", chars[0].isUppercase, chars[0].isLetter {
             return nextFirst.isUppercase || nextFirst.isNumber
         }
+        // Dotted initials before a name: "J.P. Morgan", "U.C. Berkeley". They can also end a sentence ("in the
+        // U.S. The next"), so a common sentence opener after them still starts a new sentence.
+        if chars.count >= 4, chars.count % 2 == 0,
+           stride(from: 0, to: chars.count, by: 2).allSatisfy({ chars[$0].isUppercase && chars[$0].isLetter
+               && chars[$0 + 1] == "." }) {
+            guard nextFirst.isUppercase else { return false }
+            let word = next.prefix(while: { $0.isLetter || $0 == "’" || $0 == "'" }).lowercased()
+            return !sentenceOpeners.contains(word)
+        }
         return false
     }
+
+    /// Words that usually start a sentence; after dotted initials they mean the sentence ended there.
+    static let sentenceOpeners: Set<String> = [
+        "a", "an", "the", "i", "i’m", "i'm", "it", "it’s", "it's", "he", "she", "we", "they", "you", "this",
+        "that", "these", "those", "there", "here", "but", "and", "or", "so", "yet", "if", "when", "while", "as",
+        "in", "on", "at", "for", "from", "by", "with", "after", "before", "since", "then", "now", "what", "why",
+        "how", "who", "where", "which", "his", "her", "their", "our", "my", "its", "one", "some", "most", "many",
+        "all", "no", "not", "even", "still", "also", "yes", "of",
+    ]
 
     // MARK: Chunks
 

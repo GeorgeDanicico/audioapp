@@ -5,8 +5,9 @@ import NaturalLanguage
 /// ParagraphBuilder, HyphenJoiner, CharacterNormalizer, SentenceSplitter. See docs/MILESTONE-1.3-PLAN.md.
 public struct TextCleaner: Sendable {
     /// Bump when cleanup output changes, so cached cleaned chapters are cleaned again.
-    /// 2: a gap no longer breaks a paragraph whose text runs on mid-sentence.
-    public static let version = 2
+    /// 2: dotted initials before a name ("J.P. Morgan") stay in one sentence.
+    /// 3: a gap no longer breaks a paragraph whose text runs on mid-sentence.
+    public static let version = 3
 
     public init() {}
 

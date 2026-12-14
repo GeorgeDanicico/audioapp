@@ -2,66 +2,59 @@ import Foundation
 import Testing
 @testable import AudiobookCore
 
-@Suite("KokoroPronunciations")
-struct KokoroPronunciationsTests {
-    /// A slice of Kokoro's lexicon, with the entries these tests need.
-    private let lexicon: [String: String] = [
-        "dividend": "dˈɪvədˌɛnd", "minute": "mˈɪnət", "tax": "tˈæks", "policy": "pˈɑləsi", "day": "dˈA",
-        "habit": "hˈæbət", "church": "ʧˈɜɹʧ", "house": "hˈWs", "houses": "hˈWzᵻz", "live": "lˈIv",
-        "lives": "lˈIvz", "ox": "ˈɑks", "u-turn": "jˈutˌɜɹn",
+@Suite struct KokoroPronunciationsTests {
+    static let lower: [String: String] = [
+        "utility": "jutˈɪləɾi", "quantity": "kwˈɑntəɾi", "return": "ɹətˈɜɹn", "minute": "mˈɪnət",
+        "box": "bˈɑks", "hero": "hˈɪɹO", "lie": "lˈI", "lies": "lˈIz", "bus": "bˈʌs", "a": "ə",
     ]
 
-    @Test func derivesMissingPluralsFromTheirStems() {
-        // The Psychology of Money, "7. Freedom", last sentence: "dividends" is not in the lexicon, and the
-        // engine's guess was "di-VY-dends".
-        let plurals = KokoroPronunciations.plurals(of: lexicon)
-        #expect(plurals["dividends"] == "dˈɪvədˌɛndz")
-        #expect(plurals["minutes"] == "mˈɪnəts")
-        #expect(plurals["habits"] == "hˈæbəts")
-        #expect(plurals["taxes"] == "tˈæksᵻz")
-        #expect(plurals["churches"] == "ʧˈɜɹʧᵻz")
-        #expect(plurals["policies"] == "pˈɑləsiz")
-        #expect(plurals["days"] == "dˈAz")
+    @Test func pluralsAreTheStemPlusTheSSound() {
+        let d = KokoroPronunciations.derivedPlurals(lower: Self.lower, caseSensitive: [])
+        #expect(d["utilities"] == "jutˈɪləɾiz")
+        #expect(d["quantities"] == "kwˈɑntəɾiz")
+        #expect(d["returns"] == "ɹətˈɜɹnz")
+        #expect(d["minutes"] == "mˈɪnəts")
+        #expect(d["boxes"] == "bˈɑksᵻz")
+        #expect(d["heroes"] == "hˈɪɹOz")
     }
 
-    @Test func neverReplacesAWordTheLexiconHas() {
-        let plurals = KokoroPronunciations.plurals(of: lexicon)
-        // "houses" is said /haʊzɪz/, not stem + /ɪz/; "lives" (the noun) stays as the lexicon has it.
-        #expect(plurals["houses"] == nil)
-        #expect(plurals["lives"] == nil)
-        // Stems under three letters and ones with other characters are skipped.
-        #expect(plurals["oxes"] == nil)
-        #expect(plurals["u-turns"] == nil)
+    @Test func formsTheLexiconHasAreLeftToIt() {
+        let d = KokoroPronunciations.derivedPlurals(lower: Self.lower, caseSensitive: ["returns"])
+        #expect(d["lies"] == nil)
+        #expect(d["returns"] == nil)
+        #expect(d["buss"] == nil)
+        #expect(d["as"] == nil)  // one-letter stems are not used
     }
 
-    @Test func handWrittenEntriesWinOverDerivedOnes() {
-        let table = KokoroPronunciations.table(lexicon: lexicon)
-        // The verb is the default for "live" ("to live a life"); the shaper's "lyve" is the adjective.
-        #expect(table["live"] == "lˈɪv")
-        #expect(table["lyve"] == "lˈIv")
-        #expect(table["livs"] == "lˈɪvz")
-        #expect(table["lived"] == "lˈɪvd")
-        #expect(table["dividends"] == "dˈɪvədˌɛndz")
-        // Entries the earlier fixes rely on are all still there.
-        for (word, phonemes) in KokoroPronunciations.english { #expect(table[word] == phonemes) }
+    @Test func sSound() {
+        #expect(KokoroPronunciations.sSuffix(after: "kˈæt") == "s")
+        #expect(KokoroPronunciations.sSuffix(after: "bˈɑs") == "ᵻz")
+        #expect(KokoroPronunciations.sSuffix(after: "dˈɔɡ") == "z")
     }
 
-    @Test func endingFollowsTheLastSound() {
-        #expect(KokoroPronunciations.suffix(after: "kˈæt") == "s")
-        #expect(KokoroPronunciations.suffix(after: "dˈɔɡ") == "z")
-        #expect(KokoroPronunciations.suffix(after: "bˈʌs") == "ᵻz")
-        #expect(KokoroPronunciations.pluralSpelling("boy") == "boys")
-        #expect(KokoroPronunciations.pluralSpelling("story") == "stories")
-        #expect(KokoroPronunciations.pluralSpelling("wish") == "wishes")
+    @Test func readsTheLexiconFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = KokoroPronunciations.lexiconURL(in: dir)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"lower":{"utility":["j","u","t","ˈ","ɪ","l","ə","ɾ","i"]},"caseSensitive":{}}"#.utf8).write(to: url)
+        #expect(KokoroPronunciations.derivedPlurals(lexiconAt: url)?["utilities"] == "jutˈɪləɾiz")
+        #expect(KokoroPronunciations.derivedPlurals(lexiconAt: dir.appendingPathComponent("none.json")) == nil)
     }
 
-    @Test func loadsTheLexiconCacheAndToleratesAMissingFile() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("us_lexicon_cache.json")
-        try Data(#"{"lower":{"dividend":["d","ˈ","ɪ","v"]},"caseSensitive":{}}"#.utf8).write(to: url)
-        #expect(KokoroPronunciations.loadLexicon(at: url) == ["dividend": "dˈɪv"])
-        #expect(KokoroPronunciations.loadLexicon(at: folder.appendingPathComponent("missing.json")).isEmpty)
+    @Test func dividendsIsDerivedFromItsStem() {
+        // The Psychology of Money, "7. Freedom", last sentence: "dividends" was guessed as "di-VY-dends".
+        let d = KokoroPronunciations.derivedPlurals(lower: ["dividend": "dˈɪvədˌɛnd"], caseSensitive: [])
+        #expect(d["dividends"] == "dˈɪvədˌɛndz")
+    }
+
+    @Test func theVerbLiveIsTheDefaultAndLyveTheAdjective() {
+        // "7. Freedom" at 6:40: "to live a life" was said with /laɪv/.
+        #expect(KokoroPronunciations.english["live"] == "lˈɪv")
+        #expect(KokoroPronunciations.english["lyve"] == "lˈIv")
+        #expect(KokoroPronunciations.english["livs"] == "lˈɪvz")
+        // The earlier fixes are still there.
+        #expect(KokoroPronunciations.english["lived"] == "lˈɪvd")
+        #expect(KokoroPronunciations.english["minutes"] == "mˈɪnəts")
     }
 }

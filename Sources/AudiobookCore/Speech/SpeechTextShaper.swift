@@ -8,36 +8,44 @@ import Foundation
 /// loses its period ("Jesse L. Livermore"), so Kokoro does not end the sentence there; an opening single
 /// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "$20k" (also
 /// M/B, £ and €) becomes "20 thousand dollars"; "read" after have/was/... and "lives" after he/she/... are
-/// respelled so they are said as the verb, and the adjective "live" ("went live", "live music") as "lyve"; an all-caps
-/// paragraph becomes title case (so it is not spelled out); a heading gets a final period so it is said
-/// with a falling, finished tone.
+/// respelled so they are said as the verb, and the adjective "live" ("went live", "live music") as "lyve"; a heading's leading
+/// number loses its full stop ("6. Tails, You Win" → "6: Tails, You Win") and the spoken chapter title (a
+/// heading paragraph with no sentences) says "Chapter" before a bare number ("Chapter 6: Tails, You Win"):
+/// alone before a period, the number was said as a clipped sentence of its own; an all-caps paragraph becomes
+/// title case (so it is not spelled out); a heading gets a final period so it is said with a falling,
+/// finished tone.
 ///
 /// Sentences are shaped with the same rules (and the paragraph's caps decision), so each shaped sentence can
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 3
+    public static let version = 4
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
         let caps = isMostlyUppercase(paragraph.text)
         var out = paragraph
-        out.text = shape(paragraph.text, isHeading: paragraph.isHeading, caps: caps)
+        // The spoken chapter title is the one heading without sentences (`RenderQueue.speakList`).
+        let isTitle = paragraph.isHeading && paragraph.sentences.isEmpty
+        out.text = shape(paragraph.text, isHeading: paragraph.isHeading, caps: caps, isTitle: isTitle)
+        // A heading's one sentence is its whole text, so it is shaped as the heading too.
         out.sentences = paragraph.sentences.map { sentence in
             var s = sentence
-            s.text = shape(sentence.text, isHeading: false, caps: caps)
-            s.chunks = sentence.chunks.map { shape($0, isHeading: false, caps: caps) }
+            s.text = shape(sentence.text, isHeading: paragraph.isHeading, caps: caps)
+            s.chunks = sentence.chunks.map { shape($0, isHeading: paragraph.isHeading, caps: caps) }
             return s
         }
         return out
     }
 
-    /// One piece of text. `caps` nil decides from the text itself.
-    public static func shape(_ text: String, isHeading: Bool = false, caps: Bool? = nil) -> String {
+    /// One piece of text. `caps` nil decides from the text itself. `isTitle`: the spoken chapter title.
+    public static func shape(_ text: String, isHeading: Bool = false, caps: Bool? = nil,
+                             isTitle: Bool = false) -> String {
         var s = text
         for rule in rules { s = rule.apply(s) }
         s = romanAfterKeywords(s)
         if isHeading, let whole = romanHeading(s) { s = whole }
+        if isHeading { s = headingNumber(s, isTitle: isTitle) }
         if caps ?? isMostlyUppercase(text) { s = titleCase(s) }
         s = tidy(s)
         if isHeading, let last = s.last, !".!?…:;".contains(last) { s += "." }
@@ -141,6 +149,31 @@ public enum SpeechTextShaper {
             result = (result as NSString).replacingCharacters(in: match.range, with: replacement)
         }
         return result
+    }
+
+    private static let numberedHeading = try! NSRegularExpression(
+        pattern: #"^\s*((?i:chapter|part|book|section)\s+)?(\d{1,3}|[IVXLC]+)(?:\s*[.:)]\s*(.*?))?\s*$"#)
+
+    /// A heading's leading number: "6. Tails, You Win" → "6: Tails, You Win"; for the chapter title
+    /// "Chapter 6: Tails, You Win", and "6" alone → "Chapter 6". A number with words after it and no mark
+    /// ("7 Habits") is part of the title and is left alone.
+    private static func headingNumber(_ s: String, isTitle: Bool) -> String {
+        let ns = s as NSString
+        guard let m = numberedHeading.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else {
+            return s
+        }
+        func group(_ i: Int) -> String? {
+            m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i))
+        }
+        guard let raw = group(2) else { return s }
+        let number: Int
+        if let n = Int(raw) { number = n } else if raw.count > 1 || "IVX".contains(raw), let n = romanValue(raw), n <= 100 {
+            // "C. Glossary" and "L." are appendix letters, not 100 and 50.
+            number = n
+        } else { return s }
+        let lead = group(1).map { $0.trimmingCharacters(in: .whitespaces) + " " } ?? (isTitle ? "Chapter " : "")
+        let rest = group(3)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return rest.isEmpty ? "\(lead)\(number)" : "\(lead)\(number): \(rest)"
     }
 
     /// "IV" or "IV." alone (a numbered heading) → "4".
