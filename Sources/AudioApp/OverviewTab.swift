@@ -4,7 +4,9 @@ import AudiobookCore
 
 struct OverviewTab: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(RenderModel.self) private var render
     let book: LibraryBook
+    @State private var storage: (id: UUID, usage: BookStorageUsage)?
     @State private var isLookingUp = false
     @State private var lookupChanges: [String]?
     @State private var loadedCover: (id: UUID, image: NSImage)?
@@ -35,6 +37,15 @@ struct OverviewTab: View {
                             row("Extraction time", "\(book.extractionSeconds.formatted(.number.precision(.fractionLength(2)))) s (whole import)")
                             row("File", book.originalFileName)
                             row("SHA-256", book.sha256, monospaced: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        sectionTitle("Storage", icon: "internaldrive")
+                        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 12) {
+                            storageRows
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,7 +98,41 @@ struct OverviewTab: View {
                   let image = await library.loadCover(for: book.id) else { return }
             loadedCover = (book.id, image)
         }
+        .task(id: StorageKey(bookID: book.id, chapterFiles: chapterFiles)) {
+            await render.loadStatusesIfNeeded(for: book.id)
+            let key = StorageKey(bookID: book.id, chapterFiles: chapterFiles)
+            let books = library.store.booksDirectory
+            let usage = await Task.detached(priority: .utility) {
+                BookStorageUsage.measure(booksDirectory: books, bookID: key.bookID, chapterFiles: key.chapterFiles)
+            }.value
+            storage = (key.bookID, usage)
+        }
     }
+
+    /// Finished chapter files of this book, sorted so the measuring task restarts only when they change.
+    private var chapterFiles: [URL] {
+        (render.statuses[book.id] ?? [:]).values.compactMap { status in
+            if case .ready(let url, _) = status { url } else { nil }
+        }
+        .sorted { $0.path < $1.path }
+    }
+
+    @ViewBuilder private var storageRows: some View {
+        if let usage = storage?.id == book.id ? storage?.usage : nil {
+            let audio = usage.audio.files == 0 ? "None yet"
+                : "\(size(usage.audio.bytes)) · \(usage.audio.files) \(usage.audio.files == 1 ? "chapter" : "chapters")"
+            row("Audiobook", audio, note: "Finished chapter files in the output folder")
+            row("App data", size(usage.appData.bytes),
+                note: usage.renderCache.bytes > 0
+                    ? "Includes \(size(usage.renderCache.bytes)) of audio for chapters still rendering"
+                    : "Stored PDF, text and render progress")
+        } else {
+            row("Audiobook", "…")
+            row("App data", "…")
+        }
+    }
+
+    private func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
 
     private func sectionTitle(_ title: String, icon: String) -> some View {
         Label(title, systemImage: icon)
@@ -96,7 +141,7 @@ struct OverviewTab: View {
     }
 
     private func row(_ label: String, _ value: String, source: MetadataSource? = nil,
-                     monospaced: Bool = false) -> some View {
+                     note: String? = nil, monospaced: Bool = false) -> some View {
         GridRow {
             Text(label).foregroundStyle(Theme.inkSecondary).gridColumnAlignment(.trailing)
             VStack(alignment: .leading, spacing: 2) {
@@ -105,6 +150,9 @@ struct OverviewTab: View {
                     .textSelection(.enabled)
                 if let source {
                     Text("from \(source.label)").font(.caption).foregroundStyle(Theme.inkSecondary)
+                }
+                if let note {
+                    Text(note).font(.caption).foregroundStyle(Theme.inkSecondary)
                 }
             }
         }
@@ -133,6 +181,12 @@ struct OverviewTab: View {
             isLookingUp = false
         }
     }
+}
+
+/// What the storage sizes depend on: the book and its finished chapter files.
+private struct StorageKey: Hashable, Sendable {
+    var bookID: UUID
+    var chapterFiles: [URL]
 }
 
 extension MetadataSource {

@@ -389,20 +389,3 @@ enum PathDisplay {
         return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 }
-
-struct DiskUsage: Sendable {
-    var bytes: Int64
-
-    static func measure(_ folder: URL) -> DiskUsage {
-        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
-        var total: Int64 = 0
-        if let items = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) {
-            for case let url as URL in items {
-                guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true
-                else { continue }
-                total += Int64(values.totalFileAllocatedSize ?? 0)
-            }
-        }
-        return DiskUsage(bytes: total)
-    }
-}
