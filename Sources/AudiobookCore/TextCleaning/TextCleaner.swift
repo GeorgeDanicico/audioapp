@@ -5,7 +5,8 @@ import NaturalLanguage
 /// ParagraphBuilder, HyphenJoiner, CharacterNormalizer, SentenceSplitter. See docs/MILESTONE-1.3-PLAN.md.
 public struct TextCleaner: Sendable {
     /// Bump when cleanup output changes, so cached cleaned chapters are cleaned again.
-    public static let version = 1
+    /// 2: a gap no longer breaks a paragraph whose text runs on mid-sentence.
+    public static let version = 2
 
     public init() {}
 

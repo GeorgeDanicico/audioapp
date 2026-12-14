@@ -78,6 +78,35 @@ struct SpeechTextShaperTests {
         #expect(SpeechTextShaper.shape("I will read it.") == "I will read it.")
     }
 
+    @Test func theVerbLiveIsLeftForTheEngineAndTheAdjectiveRespelled() {
+        // The Psychology of Money, "7. Freedom" at 6:40: "to live a life" was said "to lyve a life". The verb is
+        // the engine's default now (`KokoroPronunciations`), so the shaper must leave it alone...
+        #expect(SpeechTextShaper.shape("We’ve used that wealth to live a life hardly conceivable.")
+                == "We’ve used that wealth to live a life hardly conceivable.")
+        #expect(SpeechTextShaper.shape("Where they live, how we live, and you will live long.")
+                == "Where they live, how we live, and you will live long.")
+        #expect(SpeechTextShaper.shape("Live within your means.") == "Live within your means.")
+        // ...and respell the adjective where its neighbors decide it.
+        #expect(SpeechTextShaper.shape("The site went live. We are live on air.") == "The site went lyve. We are lyve on air.")
+        #expect(SpeechTextShaper.shape("A live concert, live-action films and LIVE TV.")
+                == "A lyve concert, lyve-action films and lyve TV.")
+        // "lives", "lived" and "alive" are not touched.
+        #expect(SpeechTextShaper.shape("Our lives were lived; still alive.") == "Our lives were lived; still alive.")
+    }
+
+    @Test func moneyWithAThousandMillionOrBillionSuffix() {
+        // The Psychology of Money, "7. Freedom" at 4:49: "$20k" was said "dollar twenty k".
+        #expect(SpeechTextShaper.shape("paying $20k per year") == "paying 20 thousand dollars per year")
+        #expect(SpeechTextShaper.shape("paying $20 k per year") == "paying 20 thousand dollars per year")
+        #expect(SpeechTextShaper.shape("$1.5M then $3B, $2bn and $40K.")
+                == "1.5 million dollars then 3 billion dollars, 2 billion dollars and 40 thousand dollars.")
+        #expect(SpeechTextShaper.shape("£50k or €2m.") == "50 thousand pounds or 2 million euros.")
+        // Not money, or no suffix: left for the engine.
+        #expect(SpeechTextShaper.shape("A 401k plan and $5 M&A fees cost $1,000.")
+                == "A 401k plan and $5 M and A fees cost $1,000.")
+        #expect(SpeechTextShaper.shape("It cost $20 knowing that.") == "It cost $20 knowing that.")
+    }
+
     @Test func sentencesAndChunksAreShapedAlike() {
         let text = "Nassim Taleb put it this way: “Having an ‘edge’ and surviving are two different things.” "
             + "Jesse L. Livermore had read the tape."

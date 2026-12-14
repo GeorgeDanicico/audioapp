@@ -10,7 +10,8 @@ public actor KokoroEngine {
     /// Part of every Kokoro chapter's render key. Bump it whenever the engine's output changes (its settings,
     /// `KokoroPronunciations`), so chapters rendered before are rendered again.
     /// 1: full-precision vocoder and the pronunciation table.
-    public static let version = 1
+    /// 2: plurals derived from the lexicon, the verb "live" by default.
+    public static let version = 2
 
     public enum State: Sendable, Equatable {
         /// Not downloaded yet.
@@ -74,7 +75,12 @@ public actor KokoroEngine {
                                            // vocoder time on long sentences only.
                                            vocoderPrecision: .float32)
             try await manager.initialize()
-            await manager.setEnglishCustomLexicon(KokoroPronunciations.english)
+            // Off the actor: reading the 10 MB lexicon takes a moment.
+            let lexiconURL = directory.appendingPathComponent("kokoro/us_lexicon_cache.json")
+            let table = await Task.detached(priority: .userInitiated) {
+                KokoroPronunciations.table(lexicon: KokoroPronunciations.loadLexicon(at: lexiconURL))
+            }.value
+            await manager.setEnglishCustomLexicon(table)
             try? Data(#"{"model":"kokoro-82m-coreml","version":"v3"}"#.utf8).write(to: markerURL)
             return manager
         }

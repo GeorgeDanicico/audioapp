@@ -39,6 +39,29 @@ struct ParagraphBuilderTests {
         #expect(texts(ps) == ["Alpha one alpha two", "Beta one beta two"])
     }
 
+    @Test func gapInsideASentenceDoesNotBreak() {
+        // The Psychology of Money, "7. Freedom": a quote set with double spacing put "$20", "k" and "per year" on
+        // three lines, which became three paragraphs ("... paying $20" / "k" / "per year"), read with pauses.
+        let (ps, _) = build([page { p in
+            p.line("I had a day job in midtown Manhattan paying $20", y: 100, width: 220)
+            p.line("k", y: 132, width: 6)
+            p.line("per year—about minimum wage ... I never ate out.", y: 164)
+            p.line("My cost of living was about $1000/month.", y: 179, width: 200)
+        }])
+        #expect(texts(ps) == ["I had a day job in midtown Manhattan paying $20 k per year—about minimum wage ... "
+                              + "I never ate out. My cost of living was about $1000/month."])
+    }
+
+    @Test func gapStillBreaksAfterPunctuationOrBeforeACapital() {
+        // A line ending in a comma or a sentence end, or a next line starting with a capital, keeps the gap's break.
+        let (ps, _) = build([page { p in
+            p.paragraph(["Alpha one", "alpha two,"], top: 100)
+            p.paragraph(["beta one", "beta two"], top: 100 + 2 * 15 + 9)
+            p.paragraph(["Gamma one", "gamma two"], top: 100 + 4 * 15 + 18)
+        }])
+        #expect(texts(ps) == ["Alpha one alpha two,", "beta one beta two", "Gamma one gamma two"])
+    }
+
     @Test func smallGapDoesNotBreak() {
         // 1.3 x pitch: under the 1.35 threshold.
         let (ps, _) = build([page { p in

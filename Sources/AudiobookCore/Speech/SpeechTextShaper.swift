@@ -6,8 +6,9 @@ import Foundation
 /// number ranges ("1914–1918") read "to"; dashes become a comma pause; "..." becomes an ellipsis; Roman
 /// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits; a middle initial
 /// loses its period ("Jesse L. Livermore"), so Kokoro does not end the sentence there; an opening single
-/// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "read" after
-/// have/was/... and "lives" after he/she/... are respelled so they are said as the verb; an all-caps
+/// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "$20k" (also
+/// M/B, £ and €) becomes "20 thousand dollars"; "read" after have/was/... and "lives" after he/she/... are
+/// respelled so they are said as the verb, and the adjective "live" ("went live", "live music") as "lyve"; an all-caps
 /// paragraph becomes title case (so it is not spelled out); a heading gets a final period so it is said
 /// with a falling, finished tone.
 ///
@@ -15,7 +16,7 @@ import Foundation
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 2
+    public static let version = 3
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -66,6 +67,17 @@ public enum SpeechTextShaper {
         Rule(#"^\s*\d+(?:\s*[,–-]\s*\d+)*\]\s*"#, ""),
         Rule("[⁰¹²³⁴⁵⁶⁷⁸⁹]+", ""),
         Rule(#"\s*&\s*"#, " and "),
+        // Money with a thousand/million/billion suffix: Kokoro read "$20k" as "dollar twenty k". "k" may be
+        // set apart ("$20 k", a line joined across a gap); M and B must touch the number ("$5 M&A" is not money).
+        Rule(#"\$\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand dollars"),
+        Rule(#"\$\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn|MM)\b"#, "$1 million dollars"),
+        Rule(#"\$\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn|BN)\b"#, "$1 billion dollars"),
+        Rule(#"£\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand pounds"),
+        Rule(#"£\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)\b"#, "$1 million pounds"),
+        Rule(#"£\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)\b"#, "$1 billion pounds"),
+        Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand euros"),
+        Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)\b"#, "$1 million euros"),
+        Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)\b"#, "$1 billion euros"),
         // Abbreviations.
         Rule(#"\bMr\.(?=\s)"#, "Mister"),
         Rule(#"\bMrs\.(?=\s)"#, "Missus"),
@@ -95,6 +107,17 @@ public enum SpeechTextShaper {
         Rule(#"\b((?:have|has|had|having|was|were|been|being|is|are|be)\s+)read\b"#, "$1red",
              options: .caseInsensitive),
         Rule(#"\b((?:he|she|it|who|one)\s+)lives\b"#, "$1livs", options: .caseInsensitive),
+        // "live": Kokoro says the verb /lɪv/ by default (`KokoroPronunciations`), so the adjective is respelled
+        // "lyve" where its neighbors decide it: after go/went/is/was... ("it went live", "we are live") and before
+        // the nouns it describes ("live music", "a live-action film").
+        Rule(#"\b((?:go|goes|going|gone|went|is|are|was|were|be|been|being)\s+)live\b"#, "$1lyve",
+             options: .caseInsensitive),
+        Rule(#"\blive(?=[\s-]+(?:music|broadcasts?|broadcasting|audiences?|shows?|performances?|performing|"#
+             + #"events?|concerts?|gigs?|tv|television|radio|streams?|streaming|streamed|feeds?|coverage|"#
+             + #"recordings?|albums?|footage|action|wires?|bait|ammunition|ammo|rounds|animals?|cattle|"#
+             + #"chat|demos?|versions?|data|trading|updates?|blog|blogging|webcasts?|telecasts?|sessions?|"#
+             + #"studio|audio|video|theat(?:er|re)|comedy|commentary|on\s+air)\b)"#, "lyve",
+             options: .caseInsensitive),
         // Ranges before dashes, so "1914–1918" reads "1914 to 1918".
         // En dash only: hyphens between digits are often dates or codes ("2023-05-01").
         Rule(#"(\d)\s*–\s*(\d)"#, "$1 to $2"),
