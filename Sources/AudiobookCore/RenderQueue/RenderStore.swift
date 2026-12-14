@@ -94,9 +94,13 @@ struct RenderStore: Sendable {
             .appendingPathComponent("\(chapterID.uuidString).json")
     }
 
-    func cacheDirectory(_ bookID: UUID, chapterID: UUID) -> URL {
+    /// `render/cache/`: paragraph audio of every chapter not yet written to its file.
+    func cacheRoot(_ bookID: UUID) -> URL {
         renderDirectory(bookID).appendingPathComponent("cache", isDirectory: true)
-            .appendingPathComponent(chapterID.uuidString, isDirectory: true)
+    }
+
+    func cacheDirectory(_ bookID: UUID, chapterID: UUID) -> URL {
+        cacheRoot(bookID).appendingPathComponent(chapterID.uuidString, isDirectory: true)
     }
 
     func paragraphURL(_ bookID: UUID, chapterID: UUID, index: Int) -> URL {
