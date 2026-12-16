@@ -196,7 +196,7 @@ Each sample is the same 54 words from *Meditations*, Book II, with the recommend
 | Kokoro voice | Language | Length | Sample |
 | --- | --- | --- | --- |
 | **Heart** (default) | American English | 20 s | [Download](docs/samples/kokoro-heart-en-US.m4a?raw=true) |
-| **Michael** | American English | 22 s | [Download](docs/samples/kokoro-michael-en-US.m4a?raw=true) |
+| **Michael** | American English | 21 s | [Download](docs/samples/kokoro-michael-en-US.m4a?raw=true) |
 | **Emma** | British English | 19 s | [Download](docs/samples/kokoro-emma-en-GB.m4a?raw=true) |
 | **George** | British English | 22 s | [Download](docs/samples/kokoro-george-en-GB.m4a?raw=true) |
 
@@ -204,19 +204,19 @@ Play a sample below. Each one is a short video of the same audio, because GitHub
 
 **Heart** (default), American English
 
-https://github.com/user-attachments/assets/4c0d8825-2e39-4d94-88a9-ccdc3279824d
+https://github.com/user-attachments/assets/8d3a9b72-215d-4e1c-b4bd-dcae2f7f0357
 
 **Michael**, American English
 
-https://github.com/user-attachments/assets/bc3dae23-0cfa-40c9-a719-32ef840cac64
+https://github.com/user-attachments/assets/c7b8895b-304e-4903-8c0f-3f744753e6db
 
 **Emma**, British English
 
-https://github.com/user-attachments/assets/970dfe16-f287-44fd-9b6d-70f12157607b
+https://github.com/user-attachments/assets/8c4c1e6d-a578-47a9-8099-c969c89f6547
 
 **George**, British English
 
-https://github.com/user-attachments/assets/de5666ff-3f3e-46cb-a2eb-a37b40815b19
+https://github.com/user-attachments/assets/685cf55c-0e86-4b09-809d-35ad41aaac87
 
 There are no samples of the Apple voices here. The macOS license lets you use the system voices only for personal, non-commercial use, and it does not let you publish recordings of them.
 To hear the same text with the Apple voices on your Mac, [make the samples](Spikes/VoiceBenchmark/RESULTS.md#make-the-samples).
