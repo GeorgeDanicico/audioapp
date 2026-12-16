@@ -109,6 +109,8 @@ struct SpeechTextShaperTests {
         ("He lives here. Jane lives in Ohio. The family that lives next door.",
          "He livs here. Jane livs in Ohio. The family that livs next door."),
         ("THOSE WHO LIVE", "Those Who Liv"),
+        ("than this which he now lives, nor lives any other", "than this which he now livs, nor livs any other"),
+        ("She still lives here.", "She still livs here."),
         // The adjective and the noun.
         ("We are live right now.", "We are live right now."),
         ("We’re live from Paris and it's live on air.", "We’re live from Paris and it's live on air."),
@@ -118,6 +120,8 @@ struct SpeechTextShaperTests {
         ("Their lives changed. Many lives in danger. Saving lives in Africa.",
          "Their lives changed. Many lives in danger. Saving lives in Africa."),
         ("How the other half lives.", "How the other half lives."),
+        ("Neither homes nor lives were lost.", "Neither homes nor lives were lost."),
+        ("The only lives that matter.", "The only lives that matter."),
         ("people who live austere lives with less", "people who liv austere lives with less"),
         ("He lived well. Alive. Livestock. Delivery.", "He lived well. Alive. Livestock. Delivery."),
     ])

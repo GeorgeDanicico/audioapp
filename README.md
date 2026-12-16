@@ -196,7 +196,7 @@ Each sample is the same 54 words from *Meditations*, Book II, with the recommend
 | Kokoro voice | Language | Length | Sample |
 | --- | --- | --- | --- |
 | **Heart** (default) | American English | 20 s | [Download](docs/samples/kokoro-heart-en-US.m4a?raw=true) |
-| **Michael** | American English | 22 s | [Download](docs/samples/kokoro-michael-en-US.m4a?raw=true) |
+| **Michael** | American English | 21 s | [Download](docs/samples/kokoro-michael-en-US.m4a?raw=true) |
 | **Emma** | British English | 19 s | [Download](docs/samples/kokoro-emma-en-GB.m4a?raw=true) |
 | **George** | British English | 22 s | [Download](docs/samples/kokoro-george-en-GB.m4a?raw=true) |
 

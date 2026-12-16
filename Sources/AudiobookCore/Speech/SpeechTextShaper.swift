@@ -21,7 +21,7 @@ import Foundation
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 5
+    public static let version = 6
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -179,6 +179,15 @@ public enum SpeechTextShaper {
         "personal", "private", "daily", "real", "of", "for", "to", "in", "on", "with", "into", "about", "save",
         "change", "nine", "two", "several", "some", "such", "and", "or", "but", "than",
     ]
+    /// Adverbs that may stand between a subject and the verb "lives": "he now lives", "she still lives".
+    private static let livesAdverbs: Set<String> = [
+        "now", "still", "never", "always", "only", "also", "truly", "really", "just", "yet", "ever", "rarely",
+        "seldom", "often", "usually", "sometimes", "simply", "barely", "hardly", "merely", "actually", "currently",
+    ]
+    /// Words after "nor lives" that make it the verb with the subject left out: "nor lives any other".
+    private static let livesVerbAfterNor: Set<String> = [
+        "any", "a", "an", "the", "another", "this", "that", "well", "long", "forever", "alone", "so",
+    ]
     /// Words after "lives" that make it the verb when a name is the subject: "Jane lives in Ohio".
     private static let livesVerbAfter: Set<String> = [
         "in", "on", "at", "with", "near", "alone", "here", "there", "nearby", "abroad", "together", "next", "off",
@@ -189,8 +198,9 @@ public enum SpeechTextShaper {
     /// The verb "live" (/lɪv/) and "lives" (/lɪvz/) respelled "liv" and "livs", which `KokoroPronunciations`
     /// pins: Kokoro's lexicon has only the adjective /laɪv/ and the noun /laɪvz/. "live" is the verb unless a
     /// neighbor marks the adjective ("live music", "we are live", "streamed live", "see it live"); "lives"
-    /// is the noun unless a subject comes before it ("he lives", "who lives") or a name does and a place or
-    /// manner word follows ("Jane lives in Ohio"). Only words joined by spaces count, so a sentence or a chunk
+    /// is the noun unless a subject comes before it ("he lives", "who lives"), also with an adverb between
+    /// ("he now lives"), a name does and a place or manner word follows ("Jane lives in Ohio"), or "nor" does
+    /// and an object follows ("nor lives any other"). Only words joined by spaces count, so a sentence or a chunk
     /// is respelled the same as inside its paragraph.
     static func respellLive(_ s: String) -> String {
         let ns = s as NSString
@@ -211,7 +221,7 @@ public enum SpeechTextShaper {
             }
             let isVerb = word.lowercased() == "live"
                 ? isVerbLive(prev: prev?.lowercased(), prevPrev: prevPrev, next: next, nextNext: nextNext)
-                : isVerbLives(prev: prev, next: next)
+                : isVerbLives(prev: prev, prevPrev: prevPrev, next: next)
             guard isVerb else { continue }
             let spelled = word.lowercased() == "live" ? "liv" : "livs"
             let cased = word == word.uppercased() ? spelled.uppercased()
@@ -234,10 +244,14 @@ public enum SpeechTextShaper {
         return true
     }
 
-    private static func isVerbLives(prev: String?, next: String?) -> Bool {
+    private static func isVerbLives(prev: String?, prevPrev: String?, next: String?) -> Bool {
         guard let prev else { return false }
         let lower = prev.lowercased()
         if livesSubjects.contains(lower) { return true }
+        // "which he now lives"; "the only lives" stays the noun, because "the" is no subject.
+        if livesAdverbs.contains(lower), let prevPrev, livesSubjects.contains(prevPrev) { return true }
+        // "nor lives any other": the subject is left out. "nor lives were lost" stays the noun.
+        if lower == "nor", let next, livesVerbAfterNor.contains(next) { return true }
         if livesNounBefore.contains(lower) || lower.hasSuffix("ing") || lower.hasSuffix("'s") || lower.hasSuffix("’s")
             || lower.hasSuffix("s'") || lower.hasSuffix("s’") { return false }
         // A name as the subject: "Jane lives in Ohio". After a lowercase word ("austere lives with") it is the noun.
