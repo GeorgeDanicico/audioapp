@@ -200,7 +200,23 @@ Each sample is the same 54 words from *Meditations*, Book II, with the recommend
 | **Emma** | British English | 19 s | [Download](docs/samples/kokoro-emma-en-GB.m4a?raw=true) |
 | **George** | British English | 22 s | [Download](docs/samples/kokoro-george-en-GB.m4a?raw=true) |
 
-GitHub cannot play these files on the page. Download a file and then play it.
+Play a sample below. Each one is a short video of the same audio, because GitHub plays only videos on the page. The player starts muted: click its speaker icon to hear the voice.
+
+**Heart** (default), American English
+
+https://github.com/user-attachments/assets/4c0d8825-2e39-4d94-88a9-ccdc3279824d
+
+**Michael**, American English
+
+https://github.com/user-attachments/assets/bc3dae23-0cfa-40c9-a719-32ef840cac64
+
+**Emma**, British English
+
+https://github.com/user-attachments/assets/970dfe16-f287-44fd-9b6d-70f12157607b
+
+**George**, British English
+
+https://github.com/user-attachments/assets/de5666ff-3f3e-46cb-a2eb-a37b40815b19
 
 There are no samples of the Apple voices here. The macOS license lets you use the system voices only for personal, non-commercial use, and it does not let you publish recordings of them.
 To hear the same text with the Apple voices on your Mac, [make the samples](Spikes/VoiceBenchmark/RESULTS.md#make-the-samples).
