@@ -7,9 +7,10 @@ import Foundation
 /// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits, except the pronoun
 /// in "the letter I wrote"; a middle initial
 /// loses its period ("Jesse L. Livermore"), so Kokoro does not end the sentence there; an opening single
-/// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "read" after
-/// have/was/... is respelled so it is said as the past participle, and the verb "live"/"lives" as "liv"/"livs"
-/// (`respellLive`; Kokoro knows only the adjective /laɪv/); a heading's leading
+/// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "$20k" (also
+/// M/B, £ and €) becomes "20 thousand dollars"; "read" after have/was/... is respelled so it is said as the past
+/// participle, and the verb "live"/"lives" as "liv"/"livs" (`respellLive`; Kokoro knows only the adjective
+/// /laɪv/); a heading's leading
 /// number loses its full stop ("6. Tails, You Win" → "6: Tails, You Win") and the spoken chapter title (a
 /// heading paragraph with no sentences) says "Chapter" before a bare number ("Chapter 6: Tails, You Win"):
 /// alone before a period, the number was said as a clipped sentence of its own; an all-caps paragraph becomes
@@ -20,7 +21,7 @@ import Foundation
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 4
+    public static let version = 5
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -77,6 +78,17 @@ public enum SpeechTextShaper {
         Rule(#"^\s*\d+(?:\s*[,–-]\s*\d+)*\]\s*"#, ""),
         Rule("[⁰¹²³⁴⁵⁶⁷⁸⁹]+", ""),
         Rule(#"\s*&\s*"#, " and "),
+        // Money with a thousand/million/billion suffix: Kokoro read "$20k" as "dollar twenty k". "k" may be
+        // set apart ("$20 k", a line joined across a gap); M and B must touch the number ("$5 M&A" is not money).
+        Rule(#"\$\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand dollars"),
+        Rule(#"\$\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn|MM)\b"#, "$1 million dollars"),
+        Rule(#"\$\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn|BN)\b"#, "$1 billion dollars"),
+        Rule(#"£\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand pounds"),
+        Rule(#"£\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)\b"#, "$1 million pounds"),
+        Rule(#"£\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)\b"#, "$1 billion pounds"),
+        Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand euros"),
+        Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)\b"#, "$1 million euros"),
+        Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)\b"#, "$1 billion euros"),
         // Abbreviations.
         Rule(#"\bMr\.(?=\s)"#, "Mister"),
         Rule(#"\bMrs\.(?=\s)"#, "Missus"),

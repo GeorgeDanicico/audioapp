@@ -6,7 +6,8 @@ import NaturalLanguage
 public struct TextCleaner: Sendable {
     /// Bump when cleanup output changes, so cached cleaned chapters are cleaned again.
     /// 2: dotted initials before a name ("J.P. Morgan") stay in one sentence.
-    public static let version = 2
+    /// 3: a gap no longer breaks a paragraph whose text runs on mid-sentence.
+    public static let version = 3
 
     public init() {}
 

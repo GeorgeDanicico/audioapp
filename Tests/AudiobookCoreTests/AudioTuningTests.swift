@@ -86,6 +86,19 @@ struct SpeechTextShaperTests {
         #expect(SpeechTextShaper.shape("I will read it.") == "I will read it.")
     }
 
+    @Test func moneyWithAThousandMillionOrBillionSuffix() {
+        // The Psychology of Money, "7. Freedom" at 4:49: "$20k" was said "dollar twenty k".
+        #expect(SpeechTextShaper.shape("paying $20k per year") == "paying 20 thousand dollars per year")
+        #expect(SpeechTextShaper.shape("paying $20 k per year") == "paying 20 thousand dollars per year")
+        #expect(SpeechTextShaper.shape("$1.5M then $3B, $2bn and $40K.")
+                == "1.5 million dollars then 3 billion dollars, 2 billion dollars and 40 thousand dollars.")
+        #expect(SpeechTextShaper.shape("£50k or €2m.") == "50 thousand pounds or 2 million euros.")
+        // Not money, or no suffix: left for the engine.
+        #expect(SpeechTextShaper.shape("A 401k plan and $5 M&A fees cost $1,000.")
+                == "A 401k plan and $5 M and A fees cost $1,000.")
+        #expect(SpeechTextShaper.shape("It cost $20 knowing that.") == "It cost $20 knowing that.")
+    }
+
     @Test(arguments: [
         // The verb.
         ("Same with those who live in big homes.", "Same with those who liv in big homes."),
