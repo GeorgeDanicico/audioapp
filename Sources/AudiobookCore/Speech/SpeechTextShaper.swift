@@ -4,10 +4,12 @@ import Foundation
 ///
 /// Rules, in order: citation marks are dropped; `&` becomes "and"; common abbreviations are spelled out;
 /// number ranges ("1914–1918") read "to"; dashes become a comma pause; "..." becomes an ellipsis; Roman
-/// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits; a middle initial
+/// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits, except the pronoun
+/// in "the letter I wrote"; a middle initial
 /// loses its period ("Jesse L. Livermore"), so Kokoro does not end the sentence there; an opening single
 /// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "read" after
-/// have/was/... and "lives" after he/she/... are respelled so they are said as the verb; a heading's leading
+/// have/was/... is respelled so it is said as the past participle, and the verb "live"/"lives" as "liv"/"livs"
+/// (`respellLive`; Kokoro knows only the adjective /laɪv/); a heading's leading
 /// number loses its full stop ("6. Tails, You Win" → "6: Tails, You Win") and the spoken chapter title (a
 /// heading paragraph with no sentences) says "Chapter" before a bare number ("Chapter 6: Tails, You Win"):
 /// alone before a period, the number was said as a clipped sentence of its own; an all-caps paragraph becomes
@@ -18,7 +20,7 @@ import Foundation
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 3
+    public static let version = 4
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -42,6 +44,7 @@ public enum SpeechTextShaper {
                              isTitle: Bool = false) -> String {
         var s = text
         for rule in rules { s = rule.apply(s) }
+        s = respellLive(s)
         s = romanAfterKeywords(s)
         if isHeading, let whole = romanHeading(s) { s = whole }
         if isHeading { s = headingNumber(s, isTitle: isTitle) }
@@ -99,10 +102,9 @@ public enum SpeechTextShaper {
         // Kokoro's normalizer deletes the space before an opening single quote ("an ‘edge’" → "an‘edge’"),
         // which reads as one unknown word.
         Rule("‘", "'"),
-        // Heteronyms a neighbor decides: the past participle "read" and the verb "lives".
+        // A heteronym a neighbor decides: the past participle "read" ("live" is `respellLive`).
         Rule(#"\b((?:have|has|had|having|was|were|been|being|is|are|be)\s+)read\b"#, "$1red",
              options: .caseInsensitive),
-        Rule(#"\b((?:he|she|it|who|one)\s+)lives\b"#, "$1livs", options: .caseInsensitive),
         // Ranges before dashes, so "1914–1918" reads "1914 to 1918".
         // En dash only: hyphens between digits are often dates or codes ("2023-05-01").
         Rule(#"(\d)\s*–\s*(\d)"#, "$1 to $2"),
@@ -111,6 +113,125 @@ public enum SpeechTextShaper {
         Rule(#"\s+–\s+"#, ", "),
         Rule(#"\.\s?\.\s?\."#, "…"),
     ]
+
+    // MARK: - live / lives
+
+    /// "live" or "lives" as a whole word; a hyphenated compound ("live-action") is left alone.
+    private static let liveWord = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\-'’])(lives|live)(?![\p{L}\-'’])"#, options: .caseInsensitive)
+    /// Up to two words right before the end of a text, separated by spaces only.
+    private static let wordsBefore = try! NSRegularExpression(
+        pattern: #"(?:(\p{L}+(?:['’]\p{L}+)?)\s+)?(\p{L}+(?:['’]\p{L}+)?)\s+$"#)
+    /// Up to two words right after the start of a text, separated by spaces only.
+    private static let wordsAfter = try! NSRegularExpression(pattern: #"^\s+(\p{L}+)(?:\s+(\p{L}+))?"#)
+
+    /// Nouns the adjective "live" (/laɪv/) comes before: "live music", "a live audience".
+    private static let liveAdjectiveNouns: Set<String> = [
+        "music", "broadcast", "broadcasts", "broadcasting", "audience", "audiences", "show", "shows", "performance",
+        "performances", "concert", "concerts", "tv", "television", "radio", "stream", "streams", "streaming", "event",
+        "events", "feed", "feeds", "coverage", "footage", "recording", "recordings", "album", "albums", "version",
+        "versions", "wire", "wires", "ammunition", "ammo", "round", "rounds", "bait", "animal", "animals", "cattle",
+        "coal", "coals", "action", "chat", "demo", "demos", "video", "videos", "session", "sessions", "band", "bands",
+        "theater", "theatre", "telecast", "game", "games", "match", "matches", "update", "updates", "blog", "interview",
+        "interviews", "studio", "data", "site", "sites", "environment", "system", "systems", "trading", "account",
+        "accounts", "birth", "births", "vaccine", "vaccines", "virus", "culture", "cultures", "grenade", "grenades",
+        "fire", "target", "targets", "electricity", "current", "cell", "cells", "specimen", "specimens", "oak",
+        "oaks", "lobster", "lobsters", "fish", "entertainment", "sports", "sport", "news", "report", "reports",
+        "reporting", "tour", "tours", "q", "webinar", "webinars", "auction", "auctions", "price", "prices", "quote",
+        "quotes", "market", "markets", "wallpaper", "photo", "photos", "preview", "previews", "edition", "debate",
+        "debates", "commentary", "transmission", "camera", "cameras", "mic", "microphone",
+    ]
+    /// Words before the adjective "live": "it is live", "we went live", "streamed live", "real live".
+    private static let liveAdjectiveBefore: Set<String> = [
+        "is", "are", "was", "were", "be", "been", "being", "am", "isn't", "aren't", "wasn't", "weren't", "isn’t",
+        "aren’t", "wasn’t", "weren’t", "go", "goes", "went", "gone", "going", "stay", "stays", "stayed", "staying",
+        "broadcast", "broadcasts", "broadcasting", "aired", "airs", "airing", "streamed", "streams", "televised",
+        "performed", "performs", "performing", "played", "plays", "playing", "sung", "sang", "sings", "filmed",
+        "recorded", "shown", "appear", "appears", "appeared", "appearing", "real", "watch", "watched", "watching",
+        "saw", "seen", "heard",
+    ]
+    /// Verbs of watching that take "it live", "them live": "see it live".
+    private static let liveWatchVerbs: Set<String> = ["see", "saw", "seen", "watch", "watched", "watching", "hear",
+                                                      "heard", "catch", "caught", "seeing", "hearing"]
+    private static let liveWatchObjects: Set<String> = ["it", "them", "him", "her", "this", "that", "us", "me", "you"]
+    /// Words after which "lives" is the verb: "he lives", "those who live".
+    private static let livesSubjects: Set<String> = [
+        "he", "she", "it", "who", "that", "which", "one", "someone", "somebody", "everyone", "everybody", "anyone",
+        "anybody", "nobody", "noone", "each", "family", "person", "man", "woman", "nobody", "whoever",
+    ]
+    /// Words after which "lives" is the noun: "their lives in", "many lives", "with lives at stake".
+    private static let livesNounBefore: Set<String> = [
+        "the", "their", "our", "my", "your", "his", "her", "its", "these", "those", "many", "few", "more", "most",
+        "all", "both", "two", "three", "four", "five", "ten", "hundred", "hundreds", "thousand", "thousands",
+        "million", "millions", "lost", "saved", "whose", "other", "own", "different", "whole", "entire", "past",
+        "personal", "private", "daily", "real", "of", "for", "to", "in", "on", "with", "into", "about", "save",
+        "change", "nine", "two", "several", "some", "such", "and", "or", "but", "than",
+    ]
+    /// Words after "lives" that make it the verb when a name is the subject: "Jane lives in Ohio".
+    private static let livesVerbAfter: Set<String> = [
+        "in", "on", "at", "with", "near", "alone", "here", "there", "nearby", "abroad", "together", "next", "off",
+        "upstairs", "downstairs", "across", "outside", "among", "beside", "happily", "comfortably", "frugally",
+        "modestly", "simply", "below", "within", "beyond", "like", "by", "paycheck", "just", "only", "now",
+    ]
+
+    /// The verb "live" (/lɪv/) and "lives" (/lɪvz/) respelled "liv" and "livs", which `KokoroPronunciations`
+    /// pins: Kokoro's lexicon has only the adjective /laɪv/ and the noun /laɪvz/. "live" is the verb unless a
+    /// neighbor marks the adjective ("live music", "we are live", "streamed live", "see it live"); "lives"
+    /// is the noun unless a subject comes before it ("he lives", "who lives") or a name does and a place or
+    /// manner word follows ("Jane lives in Ohio"). Only words joined by spaces count, so a sentence or a chunk
+    /// is respelled the same as inside its paragraph.
+    static func respellLive(_ s: String) -> String {
+        let ns = s as NSString
+        var result = s
+        for match in liveWord.matches(in: s, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let word = ns.substring(with: match.range)
+            let before = ns.substring(to: match.range.location)
+            let after = ns.substring(from: match.range.location + match.range.length)
+            let b = before as NSString, a = after as NSString
+            var prev: String?, prevPrev: String?, next: String?, nextNext: String?
+            if let m = wordsBefore.firstMatch(in: before, range: NSRange(location: 0, length: b.length)) {
+                prev = b.substring(with: m.range(at: 2))
+                if m.range(at: 1).location != NSNotFound { prevPrev = b.substring(with: m.range(at: 1)).lowercased() }
+            }
+            if let m = wordsAfter.firstMatch(in: after, range: NSRange(location: 0, length: a.length)) {
+                next = a.substring(with: m.range(at: 1)).lowercased()
+                if m.range(at: 2).location != NSNotFound { nextNext = a.substring(with: m.range(at: 2)).lowercased() }
+            }
+            let isVerb = word.lowercased() == "live"
+                ? isVerbLive(prev: prev?.lowercased(), prevPrev: prevPrev, next: next, nextNext: nextNext)
+                : isVerbLives(prev: prev, next: next)
+            guard isVerb else { continue }
+            let spelled = word.lowercased() == "live" ? "liv" : "livs"
+            let cased = word == word.uppercased() ? spelled.uppercased()
+                : (word.first?.isUppercase == true ? spelled.prefix(1).uppercased() + spelled.dropFirst() : spelled)
+            result = (result as NSString).replacingCharacters(in: match.range, with: cased)
+        }
+        return result
+    }
+
+    private static func isVerbLive(prev: String?, prevPrev: String?, next: String?, nextNext: String?) -> Bool {
+        if let next, liveAdjectiveNouns.contains(next) { return false }
+        if next == "on", let nextNext, ["air", "stage", "television", "tv", "camera", "radio"].contains(nextNext) {
+            return false
+        }
+        guard let prev else { return true }
+        if liveAdjectiveBefore.contains(prev) { return false }
+        // "it's live", "we're live", "they’re live".
+        if ["'s", "’s", "'re", "’re", "'m", "’m"].contains(where: { prev.hasSuffix($0) }) { return false }
+        if liveWatchObjects.contains(prev), let prevPrev, liveWatchVerbs.contains(prevPrev) { return false }
+        return true
+    }
+
+    private static func isVerbLives(prev: String?, next: String?) -> Bool {
+        guard let prev else { return false }
+        let lower = prev.lowercased()
+        if livesSubjects.contains(lower) { return true }
+        if livesNounBefore.contains(lower) || lower.hasSuffix("ing") || lower.hasSuffix("'s") || lower.hasSuffix("’s")
+            || lower.hasSuffix("s'") || lower.hasSuffix("s’") { return false }
+        // A name as the subject: "Jane lives in Ohio". After a lowercase word ("austere lives with") it is the noun.
+        if prev.first?.isUppercase == true, let next, livesVerbAfter.contains(next) { return true }
+        return false
+    }
 
     private static let keywordRoman = try! NSRegularExpression(
         pattern: #"\b((?i:chapter|book|part|volume|section|act|scene|canto|letter|appendix|lecture|essay))(\s+)([IVXLCDM]+)\b"#)
@@ -122,10 +243,29 @@ public enum SpeechTextShaper {
         for match in keywordRoman.matches(in: s, range: NSRange(location: 0, length: ns.length)).reversed() {
             let numeral = ns.substring(with: match.range(at: 3))
             guard let value = romanValue(numeral) else { continue }
+            if numeral == "I", isPronoun(after: match, in: ns) { continue }
             let replacement = ns.substring(with: match.range(at: 1)) + ns.substring(with: match.range(at: 2)) + "\(value)"
             result = (result as NSString).replacingCharacters(in: match.range, with: replacement)
         }
         return result
+    }
+
+    /// Words that, after "chapter I", point to the numeral ("see chapter I for details"), not the pronoun.
+    private static let numeralFollowers: Set<String> = ["of", "for", "and", "or", "in", "on", "to", "at", "by",
+                                                        "with", "from", "through", "above", "below"]
+
+    /// A lone "I" after a keyword that is the pronoun: "the letter I wrote", "the book I'd read". It is the
+    /// pronoun when a contraction follows, or when the keyword is lowercase (a numeral's division is written
+    /// "Letter I") and a lowercase word other than a preposition follows. "Chapter I describes" stays a numeral.
+    private static func isPronoun(after match: NSTextCheckingResult, in ns: NSString) -> Bool {
+        let end = match.range.location + match.range.length
+        let rest = ns.substring(from: end)
+        if rest.hasPrefix("'") || rest.hasPrefix("’") { return true }
+        guard let keywordFirst = ns.substring(with: match.range(at: 1)).first, keywordFirst.isLowercase,
+              rest.first?.isWhitespace == true else { return false }
+        let next = rest.drop(while: \.isWhitespace).prefix(while: \.isLetter)
+        guard let first = next.first, first.isLowercase else { return false }
+        return !numeralFollowers.contains(String(next))
     }
 
     private static let numberedHeading = try! NSRegularExpression(

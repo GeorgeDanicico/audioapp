@@ -87,10 +87,72 @@ import Foundation
     }
 
     @Test func speakItemsFollowTheSentences() {
-        let p = SentenceSplitter().split(DraftParagraph(text: "One two. Three four."), startIndex: 3)
-        #expect(KokoroRenderer.speakItems(p).map(\.sentenceIndex) == [3, 4])
+        let p = SentenceSplitter().split(DraftParagraph(
+            text: "The first sentence has some words. The second one has a few more words."), startIndex: 3)
+        #expect(KokoroRenderer.speakItems(p).map(\.sentenceIndexes) == [[3], [4]])
         let title = CleanedParagraph(text: "Chapter One", sentences: [], isHeading: true)
-        #expect(KokoroRenderer.speakItems(title) == [.init(sentenceIndex: nil, text: "Chapter One", chunks: [])])
+        #expect(KokoroRenderer.speakItems(title)
+                == [.init(parts: [.init(sentenceIndex: nil, text: "Chapter One", chunks: [])])])
+    }
+
+    @Test func shortSentencesAreSpokenTogether() {
+        // Chapter 8 of a real book: "Look at me." alone came out flat.
+        let p = SentenceSplitter().split(DraftParagraph(text: "It was my dream to have one of these cars of my "
+            + "own, because they sent such a strong signal that you made it. You’re smart. You’re rich. "
+            + "You have taste. You’re important. Look at me."), startIndex: 0)
+        #expect(KokoroRenderer.speakItems(p).map(\.sentenceIndexes) == [[0], [1, 2, 3, 4, 5]])
+    }
+
+    @Test func groupsShortRunsAndAttachesALoneShortSentence() {
+        let g = KokoroRenderer.groups(wordCounts:)
+        #expect(g([10, 12]) == [0..<1, 1..<2])
+        #expect(g([10, 3, 12]) == [0..<2, 2..<3])           // joins the one before
+        #expect(g([3, 12]) == [0..<2])                      // or, first, the one after
+        #expect(g([38, 3, 12]) == [0..<1, 1..<3])           // the one before is too long
+        #expect(g([10, 2, 3, 2, 12]) == [0..<1, 1..<4, 4..<5])
+        #expect(g([45, 3, 45]) == [0..<1, 1..<2, 2..<3])    // nowhere to go
+        #expect(g([3]) == [0..<1])
+        #expect(g([]) == [])
+    }
+
+    @Test func splitsAGroupAtThePausesNearestTheExpectedStarts() {
+        let rate = 1000
+        func sound(_ n: Int) -> [Float] { [Float](repeating: 0.3, count: n) }
+        func pause(_ n: Int) -> [Float] { [Float](repeating: 0, count: n) }
+        // Three sentences of equal weight; a short in-word gap (50 ms) must not count as a sentence pause.
+        let samples = sound(300) + pause(50) + sound(300) + pause(300) + sound(500) + pause(200) + sound(400)
+        let starts = KokoroRenderer.sentenceStarts(samples, sampleRate: rate, weights: [10, 7, 6])
+        #expect(starts == [0, 950 - 15, 1650 - 15])
+        // Without pauses the starts follow the weights.
+        #expect(KokoroRenderer.sentenceStarts(sound(1000), sampleRate: rate, weights: [1, 3]) == [0, 250])
+        #expect(KokoroRenderer.sentenceStarts(sound(100), sampleRate: rate, weights: [5]) == [0])
+    }
+
+    @Test func sentenceStartsFromKokoroDurations() {
+        // BOS, "a. b! c", EOS: the second sentence starts at "b" (token 4), the third at "c" (token 7),
+        // after the frames of every token before them.
+        let durations: [Int32] = [5, 2, 3, 1, 4, 6, 1, 2, 9]
+        #expect(KokoroRenderer.sentenceStartFrames(phonemes: "a. b! c", durations: durations, sentences: 3)
+                == [11, 22])
+        // Closing quotes after the period, and an ellipsis.
+        #expect(KokoroRenderer.sentenceStartFrames(phonemes: "a.” b… c", durations: [Int32](repeating: 1, count: 10),
+                                                   sentences: 3) == [5, 8])
+        // A comma, or a period inside a word, is no sentence end.
+        #expect(KokoroRenderer.sentenceStartFrames(phonemes: "a, b.c d. e", durations: [Int32](repeating: 1, count: 13),
+                                                   sentences: 2) == [11])
+        // Tokens that do not line up, or the wrong number of ends: nil.
+        #expect(KokoroRenderer.sentenceStartFrames(phonemes: "a. b", durations: [1, 1, 1], sentences: 2) == nil)
+        #expect(KokoroRenderer.sentenceStartFrames(phonemes: "a. b. c", durations: [Int32](repeating: 1, count: 9),
+                                                   sentences: 2) == nil)
+    }
+
+    @Test func joinTimesEverySentenceOfAGroup() {
+        let pieces = [KokoroRenderer.Piece(sentences: [1, 2], starts: [0, 2], samples: [1, 1, 1, 1]),
+                      KokoroRenderer.Piece(sentenceIndex: 3, samples: [1])]
+        let joined = KokoroRenderer.join(pieces, sampleRate: 10, gap: 0.5)
+        #expect(joined.offsets == [SentenceTiming(index: 1, startSeconds: 0),
+                                   SentenceTiming(index: 2, startSeconds: 0.2),
+                                   SentenceTiming(index: 3, startSeconds: 0.9)])
     }
 
     @Test func trimKeepsAShortMarginAroundTheSound() {
@@ -148,6 +210,20 @@ struct KokoroRendererIntegrationTests {
         #expect((starts.last ?? 0) < audio.duration)
         let file = try AVAudioFile(forReading: folder.appendingPathComponent("p.caf"))
         #expect(file.fileFormat.sampleRate == 22_050)
+    }
+
+    @Test func shortSentencesSpokenTogetherAreTimedSeparately() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KokoroGroup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let paragraph = SentenceSplitter().split(DraftParagraph(text: "You’re smart. You’re rich. You have taste. "
+            + "You’re important. Look at me."), startIndex: 0)
+        let settings = RenderSettings(voiceIdentifier: "kokoro.af_heart")
+        let url = folder.appendingPathComponent("p.caf")
+        let audio = try await KokoroRenderer().render(paragraph, settings: settings, to: url)
+        #expect(audio.sentenceOffsets.map(\.index) == [0, 1, 2, 3, 4])
+        let starts = audio.sentenceOffsets.map(\.startSeconds)
+        #expect(zip(starts, starts.dropFirst()).allSatisfy { $1 - $0 > 0.25 })
+        #expect((starts.last ?? 0) < audio.duration - 0.3)
     }
 
     @Test func cancellationStopsTheRender() async throws {

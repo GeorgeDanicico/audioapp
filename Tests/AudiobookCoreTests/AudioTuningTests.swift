@@ -32,6 +32,14 @@ struct SpeechTextShaperTests {
         // Not a canonical numeral, or not after a keyword: left alone.
         #expect(SpeechTextShaper.shape("Chapter IIII") == "Chapter IIII")
         #expect(SpeechTextShaper.shape("I said so.") == "I said so.")
+        // The pronoun after a keyword word stays "I".
+        #expect(SpeechTextShaper.shape("The letter I wrote after my son was born said, hi.")
+                == "The letter I wrote after my son was born said, hi.")
+        #expect(SpeechTextShaper.shape("It was the best book I'd read.") == "It was the best book I'd read.")
+        #expect(SpeechTextShaper.shape("the part I liked") == "the part I liked")
+        #expect(SpeechTextShaper.shape("Chapter I describes it.") == "Chapter 1 describes it.")
+        #expect(SpeechTextShaper.shape("See chapter I for details.") == "See chapter 1 for details.")
+        #expect(SpeechTextShaper.shape("Letter I.", isHeading: true) == "Letter 1.")
         #expect(SpeechTextShaper.romanValue("XLIV") == 44)
         #expect(SpeechTextShaper.romanValue("IC") == nil)
     }
@@ -76,6 +84,32 @@ struct SpeechTextShaperTests {
         #expect(SpeechTextShaper.shape("It was READ aloud.") == "It was red aloud.")
         #expect(SpeechTextShaper.shape("She lives here; their lives changed.") == "She livs here; their lives changed.")
         #expect(SpeechTextShaper.shape("I will read it.") == "I will read it.")
+    }
+
+    @Test(arguments: [
+        // The verb.
+        ("Same with those who live in big homes.", "Same with those who liv in big homes."),
+        ("people who look rich who live at the razor’s edge", "people who look rich who liv at the razor’s edge"),
+        ("You only live once. Live within your means.", "You only liv once. Liv within your means."),
+        ("We want to live well, and they live there.", "We want to liv well, and they liv there."),
+        ("Long live the king!", "Long liv the king!"),
+        ("He lives here. Jane lives in Ohio. The family that lives next door.",
+         "He livs here. Jane livs in Ohio. The family that livs next door."),
+        ("THOSE WHO LIVE", "Those Who Liv"),
+        // The adjective and the noun.
+        ("We are live right now.", "We are live right now."),
+        ("We’re live from Paris and it's live on air.", "We’re live from Paris and it's live on air."),
+        ("The show went live. It was streamed live.", "The show went live. It was streamed live."),
+        ("Live music and a live audience; see it live.", "Live music and a live audience; see it live."),
+        ("A live-action film.", "A live-action film."),
+        ("Their lives changed. Many lives in danger. Saving lives in Africa.",
+         "Their lives changed. Many lives in danger. Saving lives in Africa."),
+        ("How the other half lives.", "How the other half lives."),
+        ("people who live austere lives with less", "people who liv austere lives with less"),
+        ("He lived well. Alive. Livestock. Delivery.", "He lived well. Alive. Livestock. Delivery."),
+    ])
+    func liveIsTheVerbUnlessANeighborSaysOtherwise(_ input: String, _ expected: String) {
+        #expect(SpeechTextShaper.shape(input) == expected)
     }
 
     @Test func chapterTitleNumberIsNotASentenceOfItsOwn() {

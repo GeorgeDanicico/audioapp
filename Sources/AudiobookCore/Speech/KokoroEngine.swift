@@ -11,7 +11,8 @@ public actor KokoroEngine {
     /// `KokoroPronunciations`), so chapters rendered before are rendered again.
     /// 1: full-precision vocoder and the pronunciation table.
     /// 2: plurals derived from their singular ("utilities", "quantities").
-    public static let version = 2
+    /// 3: short sentences spoken together (`KokoroRenderer.groups`), in one pass (`.packed`); "liv"/"livs".
+    public static let version = 3
 
     public enum State: Sendable, Equatable {
         /// Not downloaded yet.
@@ -75,6 +76,9 @@ public actor KokoroEngine {
                                            // vocoder time on long sentences only.
                                            vocoderPrecision: .float32)
             try await manager.initialize()
+            // The default renders the first sentence of a call alone; a group of short sentences
+            // (`KokoroRenderer.groups`) must be one pass to be said with connected intonation.
+            await manager.setChunkPolicy(.packed)
             // The table wins over a derived plural.
             let derived = KokoroPronunciations.derivedPlurals(
                 lexiconAt: KokoroPronunciations.lexiconURL(in: directory)) ?? [:]

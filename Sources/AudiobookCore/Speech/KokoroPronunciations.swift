@@ -11,6 +11,9 @@ enum KokoroPronunciations {
         "lived": "lˈɪvd",
         "outlived": "ˌWtlˈɪvd",
         "relived": "ɹilˈɪvd",
+        // The verb "live"/"lives", as `SpeechTextShaper.respellLive` spells it: the lexicon has only /laɪv/.
+        "liv": "lˈɪv",
+        "livs": "lˈɪvz",
         // Not in the lexicon: guessed as "mi-NOOTS".
         "minutes": "mˈɪnəts",
     ]
