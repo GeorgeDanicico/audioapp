@@ -1,8 +1,7 @@
 import Foundation
 
 /// Words Kokoro's English lexicon lacks or gets wrong, as Misaki phonemes (`I` = /aɪ/, `W` = /aʊ/).
-/// Given to the engine before its own lexicon; only words that read one way whatever the context belong here,
-/// except "live", whose adjective the shaper respells.
+/// Given to the engine before its own lexicon; only words that read one way whatever the context belong here.
 /// Bump `KokoroEngine.version` whenever this table or `derivedPlurals` changes, so chapters already rendered
 /// are rendered again.
 enum KokoroPronunciations {
@@ -12,15 +11,11 @@ enum KokoroPronunciations {
         "lived": "lˈɪvd",
         "outlived": "ˌWtlˈɪvd",
         "relived": "ɹilˈɪvd",
+        // The verb "live"/"lives", as `SpeechTextShaper.respellLive` spells it: the lexicon has only /laɪv/.
+        "liv": "lˈɪv",
+        "livs": "lˈɪvz",
         // Not in the lexicon: guessed as "mi-NOOTS".
         "minutes": "mˈɪnəts",
-        // A heteronym, and Kokoro has no part-of-speech tagger: the lexicon gives only the adjective /laɪv/
-        // ("to live a life" was read "to lyve a life"). The verb is far more common in books, so it is the
-        // default; `SpeechTextShaper` respells the adjective ("went live", "live music") as "lyve".
-        "live": "lˈɪv",
-        "lyve": "lˈIv",
-        // The shaper's respelling of the verb "lives" ("she lives here"); pinned so it never depends on a guess.
-        "livs": "lˈɪvz",
     ]
 
     /// The lexicon file FluidAudio keeps in the Kokoro model folder.

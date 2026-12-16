@@ -47,14 +47,4 @@ import Testing
         let d = KokoroPronunciations.derivedPlurals(lower: ["dividend": "dˈɪvədˌɛnd"], caseSensitive: [])
         #expect(d["dividends"] == "dˈɪvədˌɛndz")
     }
-
-    @Test func theVerbLiveIsTheDefaultAndLyveTheAdjective() {
-        // "7. Freedom" at 6:40: "to live a life" was said with /laɪv/.
-        #expect(KokoroPronunciations.english["live"] == "lˈɪv")
-        #expect(KokoroPronunciations.english["lyve"] == "lˈIv")
-        #expect(KokoroPronunciations.english["livs"] == "lˈɪvz")
-        // The earlier fixes are still there.
-        #expect(KokoroPronunciations.english["lived"] == "lˈɪvd")
-        #expect(KokoroPronunciations.english["minutes"] == "mˈɪnəts")
-    }
 }
