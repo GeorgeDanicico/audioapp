@@ -313,6 +313,46 @@ private func cachedFiles(_ env: Env, _ book: TestBook, chapter: UUID) -> [String
         #expect(first.lastIndex(of: .queued).map { $0 > 0 } == true)
     }
 
+    @Test func cancelAndWaitReturnsOnceTheRunningChapterStopped() async throws {
+        let env = Env()
+        defer { env.cleanup() }
+        let book = TestBook(tag: "Gone", chapters: 2, paragraphs: 2)
+        let synth = FakeSynthesizer(hold: [5])
+        let queue = env.queue(book, synthesizer: synth)
+        await queue.enqueue(book.plan, coverImage: nil)
+        await synth.waitUntilHeld(5)
+
+        await queue.cancelAndWait(bookID: book.plan.bookID)
+        // Nothing may write the book's folder again after this.
+        let folder = env.books.appendingPathComponent(book.plan.bookID.uuidString)
+        try FileManager.default.removeItem(at: folder)
+        await waitUntilIdle(queue)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(await synth.calls.count == 5)
+    }
+
+    @Test func audioItemsAreTheBookFolderUnlessAnotherBookSharesIt() async throws {
+        let env = Env()
+        defer { env.cleanup() }
+        let a = TestBook(tag: "A", title: "Same", chapters: 1, paragraphs: 1, chapterTitles: ["From A"])
+        let b = TestBook(tag: "B", title: "Same", chapters: 1, paragraphs: 1, chapterTitles: ["From B"])
+        let store = LibraryStore(booksDirectory: env.books)
+        let queue = env.queue([a, b], synthesizer: FakeSynthesizer())
+        let folder = env.output.appendingPathComponent("Same")
+
+        #expect(store.audioItems(for: a.plan.bookID).isEmpty)
+        await queue.enqueue(a.plan, coverImage: nil)
+        await waitUntilIdle(queue)
+        #expect(store.audioItems(for: a.plan.bookID).map(\.path) == [folder.path])
+
+        await queue.enqueue(b.plan, coverImage: nil)
+        await waitUntilIdle(queue)
+        #expect(store.audioItems(for: a.plan.bookID).map(\.lastPathComponent) == ["01 - From A.m4a"])
+
+        try store.removeFiles(for: a.plan.bookID)
+        #expect(store.audioItems(for: b.plan.bookID).map(\.path) == [folder.path])
+    }
+
     @Test func cancelStopsAndForgetsQueuedChapters() async throws {
         let env = Env()
         defer { env.cleanup() }

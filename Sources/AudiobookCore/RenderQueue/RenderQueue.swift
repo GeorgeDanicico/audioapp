@@ -148,6 +148,14 @@ public actor RenderQueue {
         }
     }
 
+    /// Like `cancel(bookID:)`, but returns only once the book's running chapter has stopped, so nothing writes
+    /// the book's files any more. Call before deleting them.
+    public func cancelAndWait(bookID: UUID) async {
+        let current = running?.item.bookID == bookID ? running?.task : nil
+        cancel(bookID: bookID)
+        _ = await current?.value
+    }
+
     /// Current status of every chapter in the book's saved plan (finished ones included, also after a relaunch).
     public func statuses(bookID: UUID) -> [UUID: ChapterRenderStatus] {
         if let statuses = statusByBook[bookID] { return statuses }

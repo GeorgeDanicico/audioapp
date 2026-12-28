@@ -191,11 +191,11 @@ final class RenderModel {
         statuses[bookID] = statuses[bookID]?.filter { !$0.value.isActive }
     }
 
-    /// Cancels the book's render when it is removed from the library.
+    /// Cancels the book's render when it is removed from the library, and waits until it has stopped.
     func bookRemoved(_ bookID: UUID) async {
         removedBooks.insert(bookID)
         statuses[bookID] = nil
-        await queue.cancel(bookID: bookID)
+        await queue.cancelAndWait(bookID: bookID)
     }
 
     private func enqueue(book: LibraryBook, result: DetectionResult, indexes: Set<Int>) async {

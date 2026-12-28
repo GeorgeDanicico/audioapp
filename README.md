@@ -75,10 +75,12 @@ To remove a book:
 
 1. Control-click the book.
 2. Select **Remove from Library…**.
-3. Click **Remove**.
+3. Click **Delete Book and Audio** to delete all the data of the book.
+   To keep the finished audio files, click **Delete Book, Keep Audio**.
 
-The app deletes only its copy of the PDF and its data for the book.
-Your PDF file and the finished audio files stay on your Mac.
+The app moves the folder with the audio files to the Trash.
+It deletes its copy of the PDF and its other data for the book immediately.
+Your PDF file stays on your Mac.
 
 Each book has three tabs:
 
