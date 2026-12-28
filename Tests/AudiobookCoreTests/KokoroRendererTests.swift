@@ -155,6 +155,36 @@ import Foundation
                                    SentenceTiming(index: 3, startSeconds: 0.9)])
     }
 
+    @Test func sentencesLeftOutOfACallStartWithTheNextSpokenOne() {
+        let starts = KokoroRenderer.startsForAll
+        #expect(starts([0, 40], [true, false, true], 90) == [0, 40, 40])
+        #expect(starts([0], [false, true, false], 90) == [0, 0, 90])
+        #expect(starts([0, 40], [true, true], 90) == [0, 40])
+    }
+
+    @Test func speakableTextHasALetterOrANumber() {
+        #expect(["a", "7", "é", "} x"].allSatisfy { $0.isSpeakable })
+        #expect(!["", " ", "}", "***", "…", ".”"].contains { $0.isSpeakable })
+    }
+
+    @Test func raisedAndModifierCharactersAloneAreNotSpeakable() {
+        #expect(!["²", "³", "¹", "⁶", "₂", "ʼ", "ⁿ", "(²)"].contains { $0.isSpeakable })
+        #expect(["①", "❶", "ⓐ", "Ⅳ", "½", "ª", "m²", "Hawaiʼi"].allSatisfy { $0.isSpeakable })
+    }
+
+    @Test func compatibilityLettersAndDigitsBecomePlain() {
+        let prepare = KokoroRenderer.prepareText
+        #expect(["①", "❶", "➀", "⓫", "ⓐ", "Ⓐ", "Ⅳ", "１"].map(prepare) == ["1", "1", "1", "11", "a", "A", "IV", "1"])
+        // Enclosed ones do not merge with their neighbors; full-width ones and ligatures stay together.
+        #expect(prepare("see line 5① for it") == "see line 5 1 for it")
+        #expect(prepare("5❶ and ②0") == "5 1 and 2 0")
+        #expect(prepare("①②③") == "1 2 3")
+        #expect(prepare("１２") == "12")
+        #expect(prepare("ﬁnd") == "find")
+        let kept = "½ ¼ 1ª 2º x² CO₂ 5"
+        #expect(prepare(kept) == kept)
+    }
+
     @Test func trimKeepsAShortMarginAroundTheSound() {
         let rate = 1000
         let samples = [Float](repeating: 0, count: 100) + [0.5, -0.5] + [Float](repeating: 0, count: 100)
@@ -166,6 +196,26 @@ import Foundation
     @Test func saintBeforeANameButNotAfterAStreet() {
         #expect(KokoroRenderer.prepareText(" The lights of St. Ives. ") == "The lights of Saint Ives.")
         #expect(KokoroRenderer.prepareText("She lived on Main St. and walked.") == "She lived on Main St. and walked.")
+    }
+
+    @Test func accentedAndNonLatinLettersBecomePlainLatin() {
+        let prepare = KokoroRenderer.prepareText
+        #expect(prepare("A café by Dvořák.") == "A cafe by Dvorak.")
+        #expect(prepare("Dvor\u{30C}a\u{301}k") == "Dvorak")  // decomposed
+        #expect(prepare("The word λόγος.") == "The word logos.")
+        #expect(prepare("Søren, Łódź, Đorđe, Straße, Ægir and cœur.")
+                == "Soren, Lodz, Dorde, Strasse, AEgir and coeur.")
+        // Punctuation and quotes are left as they are.
+        let punctuated = "“Yes,” she said — ‘no’… «maybe»; it’s 5° − 2."
+        #expect(prepare(punctuated) == punctuated)
+        // An all-caps "ST." is "St." once shaped, so it is still read "Saint".
+        #expect(prepare(SpeechTextShaper.shape("ST. JOHN THE BAPTIST", isHeading: true)) == "Saint John the Baptist.")
+    }
+
+    @Test func microUnitsAreNotReadAsMilliUnits() {
+        let prepare = KokoroRenderer.prepareText
+        #expect(prepare("5 μm, 10µg and 3 μs.") == "5 micrometers, 10 micrograms and 3 microseconds.")
+        #expect(prepare("Measured in μm (2 μL).") == "Measured in micrometers (2 microliters).")
     }
 
     @Test func writesCacheAtTheRequestedRate() throws {
@@ -193,6 +243,10 @@ import Foundation
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["KOKORO_TESTS"] == "1"
     || FileManager.default.fileExists(atPath: KokoroEngine.defaultDirectory.appendingPathComponent("installed.json").path)))
 struct KokoroRendererIntegrationTests {
+    static let fortyWords = "The ferry left the harbour early that morning, and nobody on the deck said a word "
+        + "while the grey water slid past the long stone wall, the old light and the boats that were still "
+        + "coming in from the night."
+
     @Test func rendersAParagraphWithExactSentenceTimes() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KokoroRender-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -224,6 +278,41 @@ struct KokoroRendererIntegrationTests {
         let starts = audio.sentenceOffsets.map(\.startSeconds)
         #expect(zip(starts, starts.dropFirst()).allSatisfy { $1 - $0 > 0.25 })
         #expect((starts.last ?? 0) < audio.duration - 0.3)
+    }
+
+    /// "}" alone made Kokoro throw "produced no phonemes" and lost the whole chapter. Between sentences of 40
+    /// words it is its own call (`maxGroupWords`); between short ones it is left out of a group.
+    @Test(arguments: [
+        [KokoroRendererIntegrationTests.fortyWords, "}", KokoroRendererIntegrationTests.fortyWords],
+        ["It was quiet.", "}", "Look at me."],
+    ])
+    func leavesOutASentenceWithNothingToSay(texts: [String]) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KokoroSkip-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let paragraph = CleanedParagraph(text: texts.joined(separator: " "), sentences: texts.enumerated().map {
+            Sentence(index: $0.offset, text: $0.element, chunks: [$0.element])
+        })
+        // The long case must reach Kokoro's single-sentence path.
+        #expect(KokoroRenderer.speakItems(paragraph).map(\.sentenceIndexes)
+                == (texts[0] == Self.fortyWords ? [[0], [1], [2]] : [[0, 1, 2]]))
+        let settings = RenderSettings(voiceIdentifier: "kokoro.af_heart")
+        let audio = try await KokoroRenderer().render(paragraph, settings: settings, to: folder.appendingPathComponent("p.caf"))
+        #expect(audio.sentenceOffsets.map(\.index) == [0, 1, 2])
+        let starts = audio.sentenceOffsets.map(\.startSeconds)
+        // In a group, "}" shares the start of the sentence after it.
+        #expect(starts[0] == 0 && starts[1] > 0 && starts[1] <= starts[2])
+        #expect(starts[2] < audio.duration)
+    }
+
+    /// Each of these alone made Kokoro throw "produced no phonemes" ("½", "ª" and "5" never did).
+    @Test(arguments: ["①", "❶", "ⓐ", "Ⅳ", "½", "ª", "5"])
+    func rendersALoneCircledOrNumeralCharacter(text: String) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KokoroPlain-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let paragraph = SentenceSplitter().split(DraftParagraph(text: text), startIndex: 0)
+        let settings = RenderSettings(voiceIdentifier: "kokoro.af_heart")
+        let audio = try await KokoroRenderer().render(paragraph, settings: settings, to: folder.appendingPathComponent("p.caf"))
+        #expect(audio.duration > 0.1)
     }
 
     @Test func cancellationStopsTheRender() async throws {

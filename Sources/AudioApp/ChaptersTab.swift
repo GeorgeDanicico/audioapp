@@ -11,15 +11,28 @@ struct ChaptersTab: View {
         var id: Int { index }
     }
 
+    /// A finished chapter whose audio is compared with its text in a sheet.
+    private struct AudioCheck: Identifiable {
+        let chapter: Chapter
+        let fileURL: URL
+        var id: UUID { chapter.id }
+    }
+
     @Environment(LibraryModel.self) private var library
     @Environment(RenderModel.self) private var render
     @Environment(OutputFolderStore.self) private var outputFolder
     @Environment(PlayerModel.self) private var player
     @Environment(\.openWindow) private var openWindow
     let bookID: UUID
-    /// Called when a row is opened (double-click or context menu) with the chapter's first line.
+    /// Called with a line to show in the Pages tab: the chapter's first line when a row is opened (double-click
+    /// or context menu), or a line double-clicked in the removed text sheet.
     var onShowStart: (TextPosition) -> Void = { _ in }
     @State private var selection: Int?
+    /// The chapter whose removed lines are shown in a sheet.
+    @State private var removedTextChapter: Chapter?
+    /// A removed line to open once that sheet has closed, as opening it leaves this tab.
+    @State private var removedLineToShow: TextPosition?
+    @State private var audioCheck: AudioCheck?
 
     var body: some View {
         switch library.detections[bookID] {
@@ -99,7 +112,15 @@ struct ChaptersTab: View {
                         openWindow(id: WindowID.player)
                     }
                     .disabled(!canRender || !library.isIncluded(result.chapters[index], at: index, in: bookID))
+                    Button("Show Removed Text…", systemImage: "text.badge.minus") {
+                        removedTextChapter = Chapter(order: index, detected: result.chapters[index], id: chapterID)
+                    }
                     if case .ready(let url, _) = status {
+                        Button("Check Audio…", systemImage: "waveform.badge.magnifyingglass") {
+                            audioCheck = AudioCheck(
+                                chapter: Chapter(order: index, detected: result.chapters[index], id: chapterID),
+                                fileURL: url)
+                        }
                         Button("Show in Finder", systemImage: "folder") {
                             NSWorkspace.shared.activateFileViewerSelecting([url])
                         }
@@ -107,6 +128,17 @@ struct ChaptersTab: View {
                 }
             } primaryAction: { ids in
                 if let id = ids.first { onShowStart(result.chapters[id].start) }
+            }
+            .sheet(item: $removedTextChapter) {
+                if let position = removedLineToShow {
+                    removedLineToShow = nil
+                    onShowStart(position)
+                }
+            } content: { chapter in
+                RemovedTextSheet(bookID: bookID, chapter: chapter) { removedLineToShow = $0 }
+            }
+            .sheet(item: $audioCheck) { check in
+                AudioCheckSheet(bookID: bookID, chapter: check.chapter, fileURL: check.fileURL)
             }
             Divider()
             HStack {

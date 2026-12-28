@@ -23,7 +23,7 @@ import CoreGraphics
 /// - **body**: everything else, measured against the page's text column.
 ///
 /// Between two lines of the same role a new paragraph starts when the vertical gap is over `gapFactor` x pitch
-/// (same page only), the line is indented by more than max(`indentMinimum`, `indentFontFactor` x font size), or
+/// (same page only, and not where the text runs on mid-sentence: no punctuation, then a lowercase start), the line is indented by more than max(`indentMinimum`, `indentFontFactor` x font size), or
 /// the previous line is short (its right edge before `shortLineFactor` of the measure) and ends a sentence.
 /// Without line positions, a line ending a sentence followed by one starting with a capital or an opening quote
 /// starts a new paragraph, and one warning is added.
@@ -402,7 +402,9 @@ public struct ParagraphBuilder: Sendable {
             if abs((p.regionLeft - p.pageLeft) - (c.regionLeft - c.pageLeft)) > tolerance
                 || abs(p.regionWidth - c.regionWidth) > 2 * tolerance { return true }
         }
-        if gapBreak { return true }
+        // Extra space where the words plainly run on ("... paying $20" / "k" / "per year") is loose typesetting, not
+        // a paragraph end: the line stops without punctuation and the next starts lowercase.
+        if gapBreak { return !Self.wrapsMidSentence(p.text, c.text) }
         if c.role == .centered {
             return !Self.wrapsMidSentence(p.text, c.text)
         }

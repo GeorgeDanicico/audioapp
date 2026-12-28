@@ -41,4 +41,10 @@ import Testing
         #expect(KokoroPronunciations.derivedPlurals(lexiconAt: url)?["utilities"] == "jutˈɪləɾiz")
         #expect(KokoroPronunciations.derivedPlurals(lexiconAt: dir.appendingPathComponent("none.json")) == nil)
     }
+
+    @Test func dividendsIsDerivedFromItsStem() {
+        // The Psychology of Money, "7. Freedom", last sentence: "dividends" was guessed as "di-VY-dends".
+        let d = KokoroPronunciations.derivedPlurals(lower: ["dividend": "dˈɪvədˌɛnd"], caseSensitive: [])
+        #expect(d["dividends"] == "dˈɪvədˌɛndz")
+    }
 }

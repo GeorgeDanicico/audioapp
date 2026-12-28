@@ -10,7 +10,8 @@ import Foundation
 /// (`groups(wordCounts:)`) and their start times are read from Kokoro's phoneme durations
 /// (`sentenceStartFrames`), or else found at the pauses between them (`sentenceStarts`). Each sentence's own leading and trailing silence is
 /// cut and `sentenceGap` of silence goes between sentences. Kokoro speaks at 24 kHz; the audio is converted to
-/// `settings.sampleRate`. `pitchMultiplier` does not apply to Kokoro voices.
+/// `settings.sampleRate`. `pitchMultiplier` does not apply to Kokoro voices. Text with no letter or number that
+/// has a sound (`String.isSpeakable`) is not given to Kokoro, which fails on it; its sentence still gets a start time.
 public final class KokoroRenderer: ParagraphSynthesizing {
     /// Silence between two sentences of a paragraph, in seconds.
     public static let sentenceGap = 0.25
@@ -34,7 +35,7 @@ public final class KokoroRenderer: ParagraphSynthesizing {
         var spoken = paragraph
         if settings.shapeText {
             let shaped = SpeechTextShaper.shape(paragraph)
-            if !shaped.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { spoken = shaped }
+            if shaped.text.isSpeakable { spoken = shaped }
         }
 
         let manager: KokoroAneManager
@@ -131,7 +132,8 @@ public final class KokoroRenderer: ParagraphSynthesizing {
     }
 
     /// The trimmed samples of one item. Several sentences are spoken in one call and split at their pauses;
-    /// if that call fails, each sentence is spoken on its own.
+    /// if that call fails, each sentence is spoken on its own. Sentences with nothing speakable are left out
+    /// of the call.
     private func synthesize(_ item: SpeakItem, manager: KokoroAneManager, voice: String,
                             speed: Float) async throws -> Piece {
         guard item.parts.count > 1 else {
@@ -139,7 +141,9 @@ public final class KokoroRenderer: ParagraphSynthesizing {
             let samples = try await synthesize(part, manager: manager, voice: voice, speed: speed)
             return Piece(sentences: part.sentenceIndex.map { [$0] } ?? [], starts: [0], samples: samples)
         }
-        let texts = item.parts.map { Self.prepareText($0.text) }
+        let allTexts = item.parts.map { Self.prepareText($0.text) }
+        let texts = allTexts.filter(\.isSpeakable)
+        guard !texts.isEmpty else { return Piece(sentences: item.sentenceIndexes, starts: [], samples: []) }
         do {
             let result = try await manager.synthesizeDetailed(text: texts.joined(separator: " "), voice: voice,
                                                               speed: speed)
@@ -161,6 +165,7 @@ public final class KokoroRenderer: ParagraphSynthesizing {
             for k in starts.indices.dropFirst() {
                 starts[k] = min(max(starts[k], starts[k - 1] + 1), max(0, samples.count - 1))
             }
+            starts = Self.startsForAll(starts, speakable: allTexts.map(\.isSpeakable), end: samples.count)
             return Piece(sentences: item.sentenceIndexes, starts: starts, samples: samples)
         } catch is CancellationError {
             throw CancellationError()
@@ -177,18 +182,19 @@ public final class KokoroRenderer: ParagraphSynthesizing {
         }
     }
 
-    /// One sentence's trimmed samples. A sentence Kokoro rejects is retried chunk by chunk.
+    /// One sentence's trimmed samples, none when it has nothing speakable. A sentence Kokoro rejects is retried
+    /// chunk by chunk.
     private func synthesize(_ item: SpeakItem.Part, manager: KokoroAneManager, voice: String,
                             speed: Float) async throws -> [Float] {
         let text = Self.prepareText(item.text)
-        guard !text.isEmpty else { return [] }
+        guard text.isSpeakable else { return [] }
         do {
             return try await speak(text, manager: manager, voice: voice, speed: speed)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            let chunks = item.chunks.map(Self.prepareText).filter { !$0.isEmpty }
-            guard chunks.count > 1 else { throw RenderError.speechFailed(Self.message(error)) }
+            let chunks = item.chunks.map(Self.prepareText).filter(\.isSpeakable)
+            guard item.chunks.count > 1, !chunks.isEmpty else { throw RenderError.speechFailed(Self.message(error)) }
             var samples: [Float] = []
             for (i, chunk) in chunks.enumerated() {
                 try Task.checkCancellation()
@@ -211,10 +217,103 @@ public final class KokoroRenderer: ParagraphSynthesizing {
     }
 
     /// Fixes Kokoro reads wrongly: "St." before a name is spoken "stat", so it becomes "Saint"
-    /// ("St. Ives", "St. Anne's"); "Main St." is left alone.
+    /// ("St. Ives", "St. Anne's"); "Main St." is left alone. Accented and non-Latin letters, which Kokoro drops,
+    /// become plain Latin ones ("Dvořák" → "Dvorak", "λόγος" → "logos"). Micro units are spelled out first
+    /// ("5 μm" → "5 micrometers"): as a letter, "μ" would become "m" and name another unit. Circled, Roman
+    /// numeral, full-width and other compatibility letters and digits become plain ones ("①" → "1", "Ⅳ" → "IV").
     static func prepareText(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.replacingOccurrences(of: #"\bSt\.(?=\s+\p{Lu})"#, with: "Saint", options: .regularExpression)
+        let saint = trimmed.replacingOccurrences(of: #"\bSt\.(?=\s+\p{Lu})"#, with: "Saint", options: .regularExpression)
+        return plainLetters(plainCompatibility(spellMicroUnits(saint)))
+    }
+
+    private static let microUnits: [String: String] = [
+        "m": "micrometers", "g": "micrograms", "s": "microseconds", "l": "microliters", "L": "microliters",
+        "A": "microamps", "V": "microvolts", "W": "microwatts", "F": "microfarads", "mol": "micromoles",
+    ]
+
+    /// The micro sign or Greek mu before one of `microUnits`, on its own or after a number.
+    private static func spellMicroUnits(_ text: String) -> String {
+        var s = text
+        for (unit, name) in microUnits {
+            s = s.replacingOccurrences(of: #"(?<=\d)(?=[µμ]\#(unit)(?!\p{L}))"#, with: " ", options: .regularExpression)
+            s = s.replacingOccurrences(of: #"(?<!\p{L})[µμ]\#(unit)(?!\p{L})"#, with: name, options: .regularExpression)
+        }
+        return s
+    }
+
+    /// Replaces letters and numbers Kokoro has no sound for, or misreads, with plain ones. Fractions ("½"), "ª",
+    /// "º", superscripts and modifier letters stay as they are. An enclosed one is set apart from the letters and
+    /// digits it touches, so "①②" is not read as "12".
+    private static func plainCompatibility(_ text: String) -> String {
+        func plainForm(_ character: Character) -> String {
+            let same = String(character)
+            guard !character.isASCII, character.isLetter || character.isNumber, !character.isRaisedOrModifier,
+                  character != "ª", character != "º" else { return same }
+            let plain = same.precomposedStringWithCompatibilityMapping
+            if plain != same {
+                // A fraction maps to digits around "⁄", which would read "½" as "12".
+                return plain.contains("\u{2044}") ? same : plain
+            }
+            // Numbers with no mapping, such as "❶".
+            if !character.isLetter, let value = character.wholeNumberValue { return String(value) }
+            return same
+        }
+        /// Circled, parenthesized and other enclosed characters.
+        func isEnclosed(_ character: Character) -> Bool {
+            switch character.unicodeScalars.first?.value ?? 0 {
+            case 0x2460...0x24FF, 0x2776...0x2793, 0x3200...0x32FF, 0x1F100...0x1F1FF: true
+            default: false
+            }
+        }
+        func isLetterOrNumber(_ character: Character?) -> Bool {
+            character.map { $0.isLetter || $0.isNumber } ?? false
+        }
+        let characters = Array(text)
+        var out = ""
+        for (i, character) in characters.enumerated() {
+            let plain = plainForm(character)
+            guard isEnclosed(character), plain != String(character) else {
+                out += plain
+                continue
+            }
+            let next = i + 1 < characters.count ? characters[i + 1] : nil
+            if isLetterOrNumber(i > 0 ? characters[i - 1] : nil) { out += " " }
+            out += plain
+            // An enclosed neighbor brings its own space.
+            if isLetterOrNumber(next), !(next.map(isEnclosed) ?? false) { out += " " }
+        }
+        return out
+    }
+
+    /// Latin letters that do not decompose into a plain letter and a diacritic.
+    private static let plainForms: [Character: String] = [
+        "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ß": "ss", "ẞ": "SS", "æ": "ae", "Æ": "AE",
+        "œ": "oe", "Œ": "OE",
+    ]
+
+    /// Rewrites each run of letters; punctuation, quotes and everything else stay as they are.
+    private static func plainLetters(_ text: String) -> String {
+        var out = "", word = ""
+        func endWord() {
+            if !word.allSatisfy(\.isASCII) {
+                let latin = word.applyingTransform(.toLatin, reverse: false) ?? word
+                let bare = latin.applyingTransform(.stripDiacritics, reverse: false) ?? latin
+                word = bare.map { plainForms[$0] ?? String($0) }.joined()
+            }
+            out += word
+            word = ""
+        }
+        for character in text {
+            if character.isLetter {
+                word.append(character)
+            } else {
+                endWord()
+                out.append(character)
+            }
+        }
+        endWord()
+        return out
     }
 
     // MARK: - Pure helpers (unit-tested)
@@ -253,6 +352,17 @@ public final class KokoroRenderer: ParagraphSynthesizing {
             samples += piece.samples
         }
         return (samples, offsets)
+    }
+
+    /// The start of every sentence of a call, from the starts of its spoken ones. A sentence left out starts
+    /// where the next spoken one does, or at `end`.
+    static func startsForAll(_ spoken: [Int], speakable: [Bool], end: Int) -> [Int] {
+        var next = 0
+        return speakable.map { isSpoken in
+            let start = next < spoken.count ? spoken[next] : end
+            if isSpoken { next += 1 }
+            return start
+        }
     }
 
     /// A pause at least this long can be the gap between two sentences spoken in one call.

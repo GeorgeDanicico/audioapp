@@ -35,6 +35,10 @@ public struct BookLayout: Codable, Sendable, Hashable {
 
 public enum RemovalReason: String, Codable, Sendable, Hashable, CaseIterable {
     case pageNumber, runningHeader, runningFooter, footnote
+    /// A line of a code listing.
+    case code
+    /// A line with only symbols, such as "}" or "***".
+    case symbols
 }
 
 /// A line a filter dropped, kept so a wrong removal can be traced.
@@ -48,12 +52,14 @@ public struct RemovedLine: Codable, Sendable, Hashable {
     }
 }
 
-/// Counts for the review screen. All zero by default.
+/// Counts for the review screen. All zero by default, also when missing from a saved file.
 public struct CleanupStats: Codable, Sendable, Hashable {
     public var headersRemoved = 0
     public var footersRemoved = 0
     public var pageNumbersRemoved = 0
     public var footnoteLinesRemoved = 0
+    public var codeLinesRemoved = 0
+    public var symbolLinesRemoved = 0
     public var markersRemoved = 0
     public var hyphensJoined = 0
     public var hyphensKept = 0
@@ -63,6 +69,24 @@ public struct CleanupStats: Codable, Sendable, Hashable {
     public var chunks = 0
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func count(_ key: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? 0 }
+        headersRemoved = try count(.headersRemoved)
+        footersRemoved = try count(.footersRemoved)
+        pageNumbersRemoved = try count(.pageNumbersRemoved)
+        footnoteLinesRemoved = try count(.footnoteLinesRemoved)
+        codeLinesRemoved = try count(.codeLinesRemoved)
+        symbolLinesRemoved = try count(.symbolLinesRemoved)
+        markersRemoved = try count(.markersRemoved)
+        hyphensJoined = try count(.hyphensJoined)
+        hyphensKept = try count(.hyphensKept)
+        charactersFixed = try count(.charactersFixed)
+        paragraphs = try count(.paragraphs)
+        sentences = try count(.sentences)
+        chunks = try count(.chunks)
+    }
 
     /// One line for the review screen, for example "removed 14 headers, joined 9 hyphenations".
     public var summary: String {
@@ -74,6 +98,8 @@ public struct CleanupStats: Codable, Sendable, Hashable {
         add(footersRemoved, "footer", "footers", verb: "removed")
         add(pageNumbersRemoved, "page number", "page numbers", verb: "removed")
         add(footnoteLinesRemoved, "footnote line", "footnote lines", verb: "removed")
+        add(codeLinesRemoved, "code line", "code lines", verb: "removed")
+        add(symbolLinesRemoved, "symbol line", "symbol lines", verb: "removed")
         add(markersRemoved, "footnote marker", "footnote markers", verb: "removed")
         add(hyphensJoined, "hyphenation", "hyphenations", verb: "joined")
         add(hyphensKept, "hyphen", "hyphens", verb: "kept")

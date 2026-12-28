@@ -71,9 +71,12 @@ public struct ExtractedDocument: Codable, Sendable, Hashable {
     /// The PDF's bookmarks, flattened in document order. Nil when the PDF has none (or the document was
     /// saved before outlines were kept: old `document.json` files decode with nil).
     public var outline: [OutlineEntry]?
+    /// `LineExtractor.version` that made this document. Nil in files saved before it existed.
+    public var extractorVersion: Int?
 
-    public init(pages: [PageText], bodyFontSize: Double, outline: [OutlineEntry]? = nil) {
+    public init(pages: [PageText], bodyFontSize: Double, outline: [OutlineEntry]? = nil, extractorVersion: Int? = nil) {
         self.pages = pages; self.bodyFontSize = bodyFontSize; self.outline = outline
+        self.extractorVersion = extractorVersion
     }
 }
 

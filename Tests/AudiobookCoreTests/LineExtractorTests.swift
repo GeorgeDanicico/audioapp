@@ -2,9 +2,12 @@ import Testing
 import Foundation
 import CoreGraphics
 import PDFKit
+import AppKit
 @testable import AudiobookCore
 
-@Suite struct LineExtractorTests {
+/// Serialized: PDFKit's first font lookup waits for the system font service, and the test run can hang when
+/// every thread of the pool waits there at once.
+@Suite(.serialized) struct LineExtractorTests {
     private func extract(_ f: Fixture) -> ExtractedDocument {
         LineExtractor().extract(PDFDocument(url: f.url)!)
     }
@@ -82,6 +85,116 @@ import PDFKit
 
         // Only one marker on the whole page; page number untouched.
         #expect(p4.lines.flatMap(\.removedFootnoteMarkers) == ["1"])
+    }
+
+    /// `[1]` in the line stands for a small run holding "1"; returns the line without the markers.
+    private func withoutMarkers(_ marked: String) -> String {
+        var text = "", rest = Substring(marked)
+        while let open = rest.firstIndex(of: "["), let close = rest[open...].firstIndex(of: "]") {
+            text += rest[..<open]
+            let run = String(rest[rest.index(after: open)..<close])
+            rest = rest[rest.index(after: close)...]
+            let digits = run.prefix { $0.isNumber }
+            let isMarker = LineExtractor.isFootnoteMarker(run: run, before: text,
+                                                          after: run.dropFirst(digits.count).first ?? rest.first)
+            text += isMarker ? String(run.dropFirst(digits.count)) : run
+        }
+        return text + rest
+    }
+
+    @Test(arguments: [
+        ("her[1] in", "her in"), ("languages[2] have", "languages have"), ("functions:[5]", "functions:"),
+        ("UART[2] hardware", "UART hardware"), ("CRT[4] terminals", "CRT terminals"), ("we[11] held", "we held"),
+        ("mud.”[6]", "mud.”"), ("in 1984.”[6]", "in 1984.”"), ("Epictetus[1], which", "Epictetus, which"),
+        ("don’t[3] go", "don’t go"), ("(see below)[7]", "(see below)"), ("word[1, ]next", "word, next"),
+        ("in 1929.[3] The", "in 1929. The"), ("in 1929.[12]", "in 1929."), ("1914–1918.[3] The", "1914–1918. The"),
+    ])
+    func footnoteMarkers(marked: String, expected: String) {
+        #expect(withoutMarkers(marked) == expected)
+    }
+
+    @Test(arguments: [
+        "HL[1]", "Gm[1]m[2]/r[2]", "D[3]:", "0b[11000000]", "A[42]", "CO[2]", "r[2]", "a/[2]", "19.[99]",
+        "her[1]in", "word [1] next", "[1] Epictetus", "H[2]O", "x-[1]",
+        "3.[5]", "3.[5] kg", "1024.[5] kg", "2100.[5] kg", "11929.[5] kg", "3.1929.[5] kg", "$1999.[99] each",
+        "1929.[3], and", "1929,[3] and",
+    ])
+    func digitsThatAreNotMarkersStay(marked: String) {
+        #expect(withoutMarkers(marked) == marked.filter { $0 != "[" && $0 != "]" })
+    }
+
+    @Test func digitsInARunWithOtherTextAreCode() {
+        #expect(!LineExtractor.isFootnoteMarker(run: "User1", before: "User", after: " "))
+        #expect(!LineExtractor.isFootnoteMarker(run: "op2", before: "uses op", after: ","))
+        #expect(!LineExtractor.isFootnoteMarker(run: "op1", before: "uses only op", after: nil))
+    }
+
+    /// One line drawn from pieces of the given font sizes, as PDFKit reads it back.
+    private func extractLine(_ pieces: [(String, CGFloat)]) throws -> LineRecord {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = try #require(CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil))
+        let text = NSMutableAttributedString()
+        for (piece, size) in pieces {
+            text.append(NSAttributedString(string: piece, attributes: [.font: NSFont(name: "Helvetica", size: size)!]))
+        }
+        ctx.beginPDFPage(nil)
+        ctx.textPosition = CGPoint(x: 72, y: 700)
+        CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        let page = try #require(PDFDocument(data: data as Data)?.page(at: 0))
+        let lines = LineExtractor().extractPage(page, index: 0).lines
+        #expect(lines.count == 1)
+        return try #require(lines.first)
+    }
+
+    @Test func smallCodeKeepsItsDigitsAndMarkersGo() throws {
+        let code = try extractLine([("User1", 9), (" of the system uses only ", 12), ("op1", 9)])
+        #expect(code.text == "User1 of the system uses only op1")
+        #expect(code.removedFootnoteMarkers.isEmpty)
+
+        let mixed = try extractLine([("The languages", 12), ("2", 7), (" have ", 12), ("op2", 9), (", said the author", 12)])
+        #expect(mixed.text == "The languages have op2, said the author")
+        #expect(mixed.removedFootnoteMarkers == ["2"])
+    }
+
+    @Test func smallMarkAfterYearAndItsNoteAreCleaned() throws {
+        let line = try extractLine([("It crashed in 1929.", 12), ("3", 7), (" The market fell.", 12)])
+        #expect(line.removedFootnoteMarkers == ["3"])
+        var page = PageBuilder()
+        page.paragraph([line.text], top: 80, lastLineWidth: 200)
+        page.paragraph(PageBuilder.filler(12), top: 120)
+        page.footnotes(["3 See the appendix."])
+        var doc = DocumentBuilder.document(layoutPages: [page])
+        doc.pages[0].lines[0].removedFootnoteMarkers = line.removedFootnoteMarkers
+        let out = TextCleaner.clean(document: doc, range: ChapterRange(
+            chapterID: UUID(), start: TextPosition(pageIndex: 0, lineIndex: 0),
+            end: TextPosition(pageIndex: 1, lineIndex: 0), headingLines: 0), language: "en")
+        #expect(out.paragraphs.first?.sentences.map(\.text) == ["It crashed in 1929.", "The market fell."])
+        #expect(out.removed.map(\.text) == ["3 See the appendix."])
+    }
+
+    @Test func documentsCarryTheExtractorVersion() {
+        #expect(extract(.metadata).extractorVersion == LineExtractor.version)
+    }
+
+    /// Saved renders and positions depend on both, so a change here orphans users' audio.
+    @Test(arguments: [
+        (Fixture.withOutline, [3, 5, 9, 14, 33, 15, 24, 14, 8, 10],
+         "26F8F5F9 3A4233B8 AD2FE8B7 E0AA7421 1C318E61 D37FC5D8 4A94D895 40966BB2 EAFCEA6C"),
+        (.noOutline, [2, 14, 31, 19, 29, 9], "2B8D96EC"),
+        (.metadata, [2], "434B4063"),
+        (.tocOffset, [2, 4, 5, 7, 7, 1, 14, 33, 20, 30, 33, 16, 30, 10, 10],
+         "0796AA29 D37FC5D8 3D7014FC F5A2A798 CA1C65FE DB06D11B C6CF69FD 348FA456 B5AFCAA7 5AB60FD2"),
+        (.cleanup, [2, 6, 4, 11, 11, 5, 17, 14, 17, 28, 10], "6215A0CD"),
+    ])
+    func lineCountsAndChapterIDsArePinned(fixture: Fixture, lineCounts: [Int], ids: String) throws {
+        let doc = extract(fixture)
+        #expect(doc.pages.map(\.lines.count) == lineCounts)
+        let bookID = try #require(UUID(uuidString: "11111111-2222-3333-4444-555555555555"))
+        let found = ChapterDetector.default.detect(doc).chapterIDs(bookID: bookID)
+        #expect(found.map { String($0.uuidString.prefix(8)) } == ids.split(separator: " ").map(String.init))
     }
 
     @Test func textIsNotNormalized() throws {

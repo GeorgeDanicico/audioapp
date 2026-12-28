@@ -7,8 +7,14 @@ import AppKit
 ///
 /// PDFKit's `attributedString` gives text with `\n` at each visual line end and a font
 /// per run, but no positions; `selection(for:)` gives a line's rectangle. This combines both.
-/// Nothing is filtered: headers, footers and page numbers stay (cleanup happens later).
+/// Headers, footers and page numbers stay (cleanup happens later); only footnote markers are taken out of
+/// a line's `text`.
 public struct LineExtractor: Sendable {
+    /// Bump when the extracted lines change, so stored documents are extracted again from their PDF
+    /// (`LibraryStore.loadDocument`).
+    /// 1: small digits that are part of the text ("User1", "D3") stay. Older documents have no version.
+    public static let version = 1
+
     public init() {}
 
     /// Extracts every page and computes the document's body font size.
@@ -20,7 +26,7 @@ public struct LineExtractor: Sendable {
             pages.append(extractPage(page, index: i))
         }
         return ExtractedDocument(pages: pages, bodyFontSize: Self.bodyFontSize(of: pages),
-                                 outline: Self.outline(of: document))
+                                 outline: Self.outline(of: document), extractorVersion: Self.version)
     }
 
     /// The bookmarks flattened depth-first, or nil when the PDF has none.
@@ -121,27 +127,24 @@ public struct LineExtractor: Sendable {
         let fontName = mostCommon(nameW)
         let isBold = total > 0 && boldN * 2 > total
 
-        // Footnote markers.
+        // Footnote markers: digits in a clearly smaller font, where the text around them allows it.
+        let line = raw as NSString
         let lineChars = Array(raw.utf16)
-        let isOnlyDigits = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .allSatisfy { $0.isASCII && $0.isNumber }
         var removals: [NSRange] = []   // relative to the line
         var markers: [String] = []
-        if !isOnlyDigits && dom > 0 {
-            for run in runs where run.size > 0 && run.size < dom * 0.8 {
-                var i = run.range.location - r.location
-                let end = i + run.range.length
-                while i < end {
-                    guard isASCIIDigit(lineChars[i]) else { i += 1; continue }
-                    let start = i
-                    while i < end && isASCIIDigit(lineChars[i]) { i += 1 }
-                    // Must follow a non-space character and not start the line.
-                    guard start > 0, !isSpace(lineChars[start - 1]),
-                          !isASCIIDigit(lineChars[start - 1]) else { continue }
-                    let rr = NSRange(location: start, length: i - start)
-                    removals.append(rr)
-                    markers.append((raw as NSString).substring(with: rr))
-                }
+        for run in runs where run.size > 0 && run.size < dom * 0.8 {
+            let runText = ns.substring(with: run.range)
+            var i = run.range.location - r.location
+            let end = i + run.range.length
+            while i < end {
+                guard isASCIIDigit(lineChars[i]) else { i += 1; continue }
+                let start = i
+                while i < end && isASCIIDigit(lineChars[i]) { i += 1 }
+                guard isFootnoteMarker(run: runText, before: line.substring(to: start),
+                                       after: line.substring(from: i).first) else { continue }
+                let rr = NSRange(location: start, length: i - start)
+                removals.append(rr)
+                markers.append(line.substring(with: rr))
             }
         }
         var text = raw
@@ -160,11 +163,38 @@ public struct LineExtractor: Sendable {
                           fontName: fontName, bounds: nil, removedFootnoteMarkers: markers)
     }
 
-    private static func isASCIIDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
-    private static func isSpace(_ c: UInt16) -> Bool {
-        guard let s = Unicode.Scalar(c) else { return false }
-        return CharacterSet.whitespacesAndNewlines.contains(s)
+    /// Whether a group of small digits is a footnote marker ("her1 in", "mud.”6") and not part of the text
+    /// ("User1", "D3", "CO2", "19.99"). After a digit and punctuation they are a marker only when the number is a
+    /// year with a period and a space or the line end follows ("in 1929.3 The"). When it is unclear the digits stay:
+    /// reading a marker aloud is better than losing a number.
+    /// - Parameters:
+    ///   - run: the whole small-font run the digits are in.
+    ///   - before: the line up to the digits.
+    ///   - after: the character after the digits; nil at the end of the line.
+    static func isFootnoteMarker(run: String, before: String, after: Character?) -> Bool {
+        // A run with anything but digits and note separators is small text, such as code.
+        guard run.allSatisfy({ ("0"..."9").contains($0) || $0.isWhitespace || ",;".contains($0) }) else { return false }
+        if let after, after.isLetter || after.isNumber || after == "/" { return false }
+        guard let previous = before.last else { return false }
+        if ".,;:!?)]\"'”’»".contains(previous) {
+            guard before.dropLast().last?.isNumber == true else { return true }
+            return previous == "." && after?.isWhitespace != false && endsWithYear(String(before.dropLast()))
+        }
+        guard previous.isLetter else { return false }
+        // The word may hold apostrophes ("don’t1"). One letter or two capitals make a name with the digit.
+        let letters = before.reversed().prefix { $0.isLetter || $0 == "'" || $0 == "’" }.filter(\.isLetter)
+        return letters.count > 2 || (letters.count == 2 && !letters.allSatisfy(\.isUppercase))
     }
+
+    /// A year, as a regular expression: a four-digit number from 1500 to 2099 that is not part of a word, a longer
+    /// number ("3.1984") or a price ("$1999").
+    static let yearPattern = #"(?<![\p{L}\p{N}\p{Sc}]|\p{N}[.,]|\p{Sc}\s)(?:1[5-9]|20)[0-9]{2}"#
+
+    static func endsWithYear(_ text: String) -> Bool {
+        text.range(of: yearPattern + #"\z"#, options: .regularExpression) != nil
+    }
+
+    private static func isASCIIDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
     private static func nonSpaceCount(_ s: String) -> Int {
         s.unicodeScalars.reduce(0) { $0 + (CharacterSet.whitespacesAndNewlines.contains($1) ? 0 : 1) }
     }

@@ -2,11 +2,18 @@ import Foundation
 import NaturalLanguage
 
 /// Job: turn raw PDF text into speakable text. Pipeline: select lines, FurnitureFilter, FootnoteFilter,
-/// ParagraphBuilder, HyphenJoiner, CharacterNormalizer, SentenceSplitter. See docs/MILESTONE-1.3-PLAN.md.
+/// CodeFilter, ParagraphBuilder, HyphenJoiner, CharacterNormalizer, SentenceSplitter. See docs/MILESTONE-1.3-PLAN.md.
 public struct TextCleaner: Sendable {
     /// Bump when cleanup output changes, so cached cleaned chapters are cleaned again.
     /// 2: dotted initials before a name ("J.P. Morgan") stay in one sentence.
-    public static let version = 2
+    /// 3: a gap no longer breaks a paragraph whose text runs on mid-sentence.
+    /// 4: digits that are not footnote markers ("User1") stay in the extracted lines, and paragraphs without a
+    /// letter or number are no longer spoken, which shifts the numbers of cached paragraph audio. Small text at the
+    /// bottom of a page is dropped only with evidence of a note, and unit powers ("km²") stay. A superscript
+    /// after a year ("1984²") is a footnote marker. Headings, epigraphs
+    /// and number-like body lines at a page edge are no longer dropped as headers or page numbers.
+    /// Code listings and lines with only symbols are dropped.
+    public static let version = 4
 
     public init() {}
 
@@ -51,13 +58,15 @@ public struct TextCleaner: Sendable {
         let headingTitle = CharacterNormalizer.normalize(heading.joined(separator: " ")).text
         let title = chooseTitle(heading: headingTitle, fallback: fallbackTitle)
 
-        // 2-3. Page furniture and footnotes.
+        // 2-3b. Page furniture, footnotes and code.
         var removed: [RemovedLine] = []
         let furniture = FurnitureFilter().filter(lines: body, document: document, layout: layout, chapterTitle: title.isEmpty ? nil : title)
         removed += furniture.removed; warnings += furniture.warnings
         let notes = FootnoteFilter().filterWithCount(lines: furniture.lines, document: document, layout: layout,
                                                      isBodyChapter: isBodyChapter)
         removed += notes.result.removed; warnings += notes.result.warnings
+        let code = CodeFilter().filter(lines: notes.result.lines, layout: layout)
+        removed += code.removed; warnings += code.warnings
         stats.markersRemoved = notes.markersRemoved
         for r in removed {
             switch r.reason {
@@ -65,12 +74,14 @@ public struct TextCleaner: Sendable {
             case .runningFooter: stats.footersRemoved += 1
             case .pageNumber: stats.pageNumbersRemoved += 1
             case .footnote: stats.footnoteLinesRemoved += 1
+            case .code: stats.codeLinesRemoved += 1
+            case .symbols: stats.symbolLinesRemoved += 1
             }
         }
         warnings += manyRemovalWarnings(removed: removed, body: body)
 
         // 6 (before 4-5). Fix characters line by line, so ligatures are expanded before hyphens are checked.
-        let fixedLines: [LineRecord] = notes.result.lines.map { line in
+        let fixedLines: [LineRecord] = code.lines.map { line in
             let fixed = CharacterNormalizer.normalize(line.text)
             stats.charactersFixed += fixed.fixes
             var copy = line
