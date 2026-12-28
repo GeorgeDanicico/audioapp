@@ -38,8 +38,8 @@ PDFIngest -> ChapterDetection -> TextCleaning -> RenderQueue (Speech -> Encoding
 | --- | --- | --- | --- |
 | `PDFIngest` | Opening and copying the PDF, text lines with fonts, title/author/ISBN, cover. `Lookup/` is the Open Library client | `PDFIngestor`, `BookLookup` | `ExtractedDocument`, `LineRecord`, `BookMetadata` |
 | `ChapterDetection` | Finding chapter starts, ranges and kinds. Strategies in order: bookmarks, printed contents, fixed chunks | `ChapterDetector` | `DetectedChapter`, `DetectionResult`, `ChapterRange`, `TextPosition` |
-| `TextCleaning` | Removing headers, footers and footnotes; joining lines and hyphens; splitting sentences | `TextCleaner` | `CleanedChapter`, `CleanedParagraph`, `Sentence`, `BookLayout` |
-| `Speech` | Voices, rewriting text for the ear, speaking one paragraph to a file, trimming silence | `VoiceRouter` (picks `KokoroRenderer` or `SpeechRenderer` by voice), `KokoroEngine` (model download and loading), `VoiceCatalog`, `SpeechTextShaper` | `VoiceInfo` |
+| `TextCleaning` | Removing headers, footers, page numbers, footnotes and code listings (each dropped line is kept in `CleanedChapter.removed` with its reason); joining lines and hyphens; splitting sentences. When it is unclear whether a line is body text, it is kept | `TextCleaner` | `CleanedChapter`, `CleanedParagraph`, `Sentence`, `BookLayout` |
+| `Speech` | Voices, rewriting text for the ear, speaking one paragraph to a file, trimming silence, checking finished audio against the text | `VoiceRouter` (picks `KokoroRenderer` or `SpeechRenderer` by voice), `KokoroEngine` (model download and loading), `VoiceCatalog`, `SpeechTextShaper`, `AudioTextCheck` | `VoiceInfo` |
 | `Encoding` | Joining paragraph audio into one tagged AAC `.m4a`, loudness | `AudioEncoder` | - |
 | `RenderQueue` | Order, priority, cancel and resume of renders; saved progress. **Also owns the contracts** that `Speech` and `Encoding` implement | `RenderQueue` (actor) | `RenderSettings`, `BookRenderPlan`, `ChapterRenderStatus`, `ChapterTimings`, `RenderError` |
 | `Playback` | Playing files, mapping time to text position, saving position, sleep timer | `PlaybackEngine`, `PositionMapper`, `PositionStore` | `PlaybackPosition`, `BookPlaybackState` |
@@ -69,6 +69,9 @@ Use these words in code, tests and UI text.
 | PDF does not open, wrong title, author or cover | `PDFIngest/` |
 | Chapters missing, merged or wrongly named | `ChapterDetection/` |
 | Header, page number or footnote is read aloud; broken words or paragraphs | `TextCleaning/` |
+| Code is read aloud, or text is missing as code | `TextCleaning/CodeFilter.swift` |
+| Words are missing from the audio | The chapter's **Show Removed Text…** and **Check Audio…** menu items, then `TextCleaning/` or `Speech/` |
+| Removed text list, audio check | `AudioApp/RemovedTextSheet.swift`, `AudioApp/AudioCheckSheet.swift`, `Speech/AudioTextCheck.swift`; menu items in `AudioApp/ChaptersTab.swift` |
 | A word or number is read badly | `Speech/SpeechTextShaper.swift` |
 | Voices, speech engine | `Speech/`, then the Voice card in `AudioApp/SettingsView.swift` |
 | Audio format, tags, loudness, pauses | `Encoding/AudioEncoder.swift`, `RenderQueue/RenderModels.swift` |
@@ -88,7 +91,7 @@ App models are created once in `AudioAppMain.swift` and passed through the Swift
 ## Rules that are easy to break
 
 - **Saved files must stay readable.** Books, plans and render state are JSON on users' disks. A new field needs a default when it is missing (`decodeIfPresent`), and that default must reproduce the old behavior. See `RenderSettings`.
-- **Cached audio is keyed.** `ChapterRenderKey` decides whether a finished chapter is reused. If cleaning output changes, bump `TextCleaner.version`; if shaping output changes, bump `SpeechTextShaper.version`.
+- **Cached audio is keyed.** `ChapterRenderKey` decides whether a finished chapter is reused. If cleaning output changes, bump `TextCleaner.version`; if shaping output changes, bump `SpeechTextShaper.version`. If line extraction changes, bump both `LineExtractor.version`, so stored documents are extracted again, and `TextCleaner.version`, so cached text and audio are made again.
 - **Chapter ids are stable.** `DetectedChapter.stableID` links renders, timings and positions to a chapter. Changing it orphans users' audio and progress; a test pins it.
 - **Speech is rendered per paragraph**, never per chapter. Long utterances stall.
 - **Playback speed is applied in the player.** Never render at another speed for it.

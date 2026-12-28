@@ -2,7 +2,11 @@ import Foundation
 
 /// Rewrites a paragraph for the ear just before it is spoken. The stored, displayed text is never changed.
 ///
-/// Rules, in order: citation marks are dropped; `&` becomes "and"; common abbreviations are spelled out;
+/// Rules, in order: a bracket that is a range keeps its numbers (it contains a 0, "[0, 1]", or is a pair after
+/// "range", "is", "values in", …); citation marks are dropped; symbols Kokoro has no sound for are spelled out
+/// ("−5" → "minus 5", "3 × 4" → "3 times 4", "m²" → "m squared", "10⁶" → "10 to the power of 6", "CO₂" →
+/// "C O 2", "H₂O" → "H 2 O"), and other superscript digits, also those after a year ("1984²"), are dropped; a ruler's or pope's numeral becomes an
+/// ordinal ("Louis XIV" → "Louis the 14th"); "AT&T" becomes "A T and T" and any other `&` "and"; common abbreviations are spelled out;
 /// number ranges ("1914–1918") read "to"; dashes become a comma pause; "..." becomes an ellipsis; Roman
 /// numerals after Chapter/Book/Part/... (and a heading that is only a numeral) become digits, except the pronoun
 /// in "the letter I wrote"; a middle initial
@@ -14,14 +18,14 @@ import Foundation
 /// number loses its full stop ("6. Tails, You Win" → "6: Tails, You Win") and the spoken chapter title (a
 /// heading paragraph with no sentences) says "Chapter" before a bare number ("Chapter 6: Tails, You Win"):
 /// alone before a period, the number was said as a clipped sentence of its own; an all-caps paragraph becomes
-/// title case (so it is not spelled out); a heading gets a final period so it is said with a falling,
+/// title case (so it is not spelled out), except acronyms without a vowel ("SRP") or with a slash ("TCP/IP"); a heading gets a final period so it is said with a falling,
 /// finished tone.
 ///
 /// Sentences are shaped with the same rules (and the paragraph's caps decision), so each shaped sentence can
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 6
+    public static let version = 7
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -49,7 +53,8 @@ public enum SpeechTextShaper {
         s = romanAfterKeywords(s)
         if isHeading, let whole = romanHeading(s) { s = whole }
         if isHeading { s = headingNumber(s, isTitle: isTitle) }
-        if caps ?? isMostlyUppercase(text) { s = titleCase(s) }
+        // The "A" of "AT&T" is a letter, not the article title case takes it for.
+        if caps ?? isMostlyUppercase(text) { s = titleCase(s).replacingOccurrences(of: "a T and T", with: "A T and T") }
         s = tidy(s)
         if isHeading, let last = s.last, !".!?…:;".contains(last) { s += "." }
         return s
@@ -60,23 +65,74 @@ public enum SpeechTextShaper {
     private struct Rule {
         let regex: NSRegularExpression
         let template: String
+        /// When set, each match is replaced by what it returns instead of by `template`.
+        let spell: (@Sendable (String) -> String)?
         init(_ pattern: String, _ template: String, options: NSRegularExpression.Options = []) {
             // The patterns are constants: a failure here is a programming error caught by the tests.
             regex = try! NSRegularExpression(pattern: pattern, options: options)
             self.template = template
+            spell = nil
+        }
+        init(_ pattern: String, spell: @escaping @Sendable (String) -> String) {
+            regex = try! NSRegularExpression(pattern: pattern)
+            template = ""
+            self.spell = spell
         }
         func apply(_ s: String) -> String {
-            regex.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
+            let range = NSRange(s.startIndex..., in: s)
+            guard let spell else { return regex.stringByReplacingMatches(in: s, range: range, withTemplate: template) }
+            var result = s
+            // Replace from the end so earlier ranges stay valid.
+            for match in regex.matches(in: s, range: range).reversed() {
+                let found = (s as NSString).substring(with: match.range)
+                result = (result as NSString).replacingCharacters(in: match.range, with: spell(found))
+            }
+            return result
         }
     }
 
+    /// Names a Roman numeral after which is a ruler's or pope's number ("Paul" also covers "John Paul").
+    private static let regnalNames = "Louis|Henry|Charles|George|Edward|James|William|Richard|Philip|Elizabeth|"
+        + "Napoleon|Pius|Paul|Benedict|John|Mary|Frederick|Gregory|Leo|Clement|Alexander|Nicholas|Catherine|Peter"
+
+    private static func ordinal(_ numeral: String) -> String {
+        guard let n = romanValue(numeral) else { return numeral }
+        let suffix = (11...13).contains(n % 100) ? "th" : [1: "st", 2: "nd", 3: "rd"][n % 10] ?? "th"
+        return "the \(n)\(suffix)"
+    }
+
     private static let rules: [Rule] = [
+        // A bracket that is a range, not a citation, loses only its brackets: one with a 0 among its numbers, or
+        // a pair right after a word that introduces a range.
+        Rule(#"\s?\[((?:\d+\s*[,–-]\s*)*0(?:\s*[,–-]\s*\d+)*)\]"#, " $1"),
+        Rule(#"\b(range|interval|between|is|are|values? in)\s+\[(\d+\s*,\s*\d+)\]"#, "$1 $2",
+             options: .caseInsensitive),
         // Citation and footnote marks: [12], [3, 4], [5–7], superscript digits.
         Rule(#"\s?\[\d+(?:\s*[,–-]\s*\d+)*\]"#, ""),
         // A mark the sentence splitter cut in two ("more.[" | "3] Next").
         Rule(#"\s?\[[\d,\s–-]*$"#, ""),
         Rule(#"^\s*\d+(?:\s*[,–-]\s*\d+)*\]\s*"#, ""),
+        // Symbols Kokoro drops silently. "²" and "³" are powers after a digit or a unit (those `FootnoteFilter`
+        // leaves in the text); other superscripts only after a digit. After a year they are a footnote mark.
+        Rule("(?<=" + LineExtractor.yearPattern + ")[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+", ""),
+        Rule(#"\s*−\s*(?=\d)"#, " minus "),
+        Rule(#"(?<=\d|(?<!\p{L})(?:m|cm|mm|km|ft|mi|mc))²(?![⁰¹²³⁴⁵⁶⁷⁸⁹])"#, " squared"),
+        Rule(#"(?<=\d|(?<!\p{L})(?:m|cm|mm|km|ft|mi|mc))³(?![⁰¹²³⁴⁵⁶⁷⁸⁹])"#, " cubed"),
+        Rule(#"(?<=\d)⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+"#, spell: {
+            " to the power of " + $0.precomposedStringWithCompatibilityMapping.replacingOccurrences(of: "−", with: "minus ")
+        }),
+        Rule(#"(?<=\d)\s*×\s*(?=\d)"#, " times "),
+        Rule(#"\bCO[₂2](?![\p{L}\p{N}])"#, "C O 2"),
+        Rule(#"[₀₁₂₃₄₅₆₇₈₉]+(?=\p{L}|\d)"#, spell: { " \($0.precomposedStringWithCompatibilityMapping) " }),
+        Rule(#"[₀₁₂₃₄₅₆₇₈₉]+"#, spell: { " " + $0.precomposedStringWithCompatibilityMapping }),
         Rule("[⁰¹²³⁴⁵⁶⁷⁸⁹]+", ""),
+        // A regnal number: I, V and X only. A lone "I" is the pronoun when a lowercase word or a contraction
+        // follows ("with Henry I went"). A single letter with a period before a capitalized word is a middle
+        // initial ("George V. Higgins") unless that word usually starts a sentence ("Henry I. It ended.").
+        Rule(#"(?<=\b(?i:"# + regnalNames + #")\s)(?:[IVX]{2,}\b|(?:[VX]\b|I\b(?!\s+\p{Ll}|['’](?:m|d|ll|ve)\b))"#
+             + #"(?!\.\s+(?!(?i:"# + SentenceSplitter.sentenceOpeners.sorted().joined(separator: "|")
+             + #")(?![\p{L}'’.]))\p{Lu}))"#, spell: { ordinal($0) }),
+        Rule(#"\bAT&T\b"#, "A T and T"),
         Rule(#"\s*&\s*"#, " and "),
         // Money with a thousand/million/billion suffix: Kokoro read "$20k" as "dollar twenty k". "k" may be
         // set apart ("$20 k", a line joined across a gap); M and B must touch the number ("$5 M&A" is not money).
@@ -366,10 +422,34 @@ public enum SpeechTextShaper {
         var first = true
         return s.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
             let lower = word.lowercased()
-            defer { if word.contains(where: \.isLetter) { first = false } }
+            // A minor word keeps its capital at the start and after a colon.
+            defer { if word.contains(where: \.isLetter) { first = word.hasSuffix(":") } }
+            if isAcronym(word) { return String(word) }
             if !first, minorWords.contains(lower) { return lower }
             return lower.prefix(1).uppercased() + lower.dropFirst()
         }.joined(separator: " ")
+    }
+
+    /// Abbreviations without a vowel, which title case treats as words ("ST." → "St.", so it is still read
+    /// "Saint").
+    private static let abbreviationsWithoutVowel: Set<String> = [
+        "mr", "mrs", "ms", "dr", "st", "sr", "jr", "mt", "vs", "cf", "pp", "ltd", "lt", "sgt", "blvd",
+    ]
+
+    /// An uppercase word that stays so: 2-5 letters without a vowel ("SRP:", not "MR."), or parts of 1-5 letters joined by
+    /// a slash, none of them a minor word ("TCP/IP", "I/O", not "AND/OR").
+    private static func isAcronym(_ word: Substring) -> Bool {
+        guard word == word.uppercased(), !word.contains(where: \.isNumber) else { return false }
+        let parts = word.trimmingCharacters(in: CharacterSet.letters.inverted)
+            .split(separator: "/", omittingEmptySubsequences: false)
+        if parts.count > 1 {
+            return parts.allSatisfy {
+                (1...5).contains($0.count) && $0.allSatisfy(\.isLetter) && !minorWords.contains($0.lowercased())
+            }
+        }
+        let letters = word.filter(\.isLetter)
+        return (2...5).contains(letters.count) && !letters.contains { "AEIOUY".contains($0) }
+            && !abbreviationsWithoutVowel.contains(letters.lowercased())
     }
 
     // MARK: - Tidy

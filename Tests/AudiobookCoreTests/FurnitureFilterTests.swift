@@ -277,6 +277,73 @@ struct FurnitureFilterTests {
         #expect(r.result.removed.allSatisfy { $0.reason == .pageNumber })
     }
 
+    @Test func headingAtThePageTopListedInTheOutlineIsKept() {
+        var p = PageBuilder()
+        p.heading("The Dependency Rule", y: 30, size: 16)
+        p.paragraph(PageBuilder.filler(6), top: 100)
+        var doc = DocumentBuilder.document(layoutPages: [bodyPage(), p])
+        doc.outline = [OutlineEntry(title: "The Dependency Rule", level: 1, pageIndex: 1)]
+        #expect(run(doc).result.removed.isEmpty)
+    }
+
+    @Test func headingSizedRepeatOfTheChapterTitleIsDropped() {
+        var p = PageBuilder()
+        p.heading("The Harbor", y: 30, size: 16)
+        p.paragraph(PageBuilder.filler(6), top: 100)
+        let r = run([bodyPage(), p], title: "The Harbor")
+        #expect(r.reason("The Harbor") == .runningHeader)
+        #expect(r.kept.count == 14)
+    }
+
+    @Test func yearClosingAParagraphAtThePageTopIsKept() {
+        var p = PageBuilder()
+        p.line("1984", y: 30, width: 24)
+        p.paragraph(PageBuilder.filler(6), top: 52)
+        p.pageNumber("2")
+        let r = run([bodyPage(number: "1"), p, bodyPage(number: "3")])
+        #expect(r.kept.contains("1984"))
+        #expect(r.result.removed.map(\.text) == ["1", "2", "3"])
+    }
+
+    @Test(arguments: ["mix", "I"])
+    func shortWordClosingAParagraphAtThePageBottomIsKept(_ word: String) {
+        var p = PageBuilder()
+        p.paragraph((1...6).map { "Long body line \($0) of the paragraph." }, top: 495)   // ends at y = 570
+        p.line(word, y: 585, width: 20)
+        p.pageNumber("2", y: 615)
+        let r = run([bodyPage(number: "1"), p, bodyPage(number: "3")])
+        #expect(r.kept.contains(word))
+        #expect(r.result.removed.map(\.text) == ["1", "2", "3"])
+    }
+
+    @Test func tightAlignedPageNumberInSequenceIsDropped() {
+        func page(_ number: String) -> PageBuilder {
+            var p = PageBuilder()
+            p.paragraph((1...6).map { "Long body line \($0) of the paragraph." }, top: 495)
+            p.line(number, y: 585, width: 12)
+            return p
+        }
+        let r = run([page("7"), page("8")])
+        #expect(r.result.removed.map(\.text) == ["7", "8"])
+        #expect(r.result.removed.allSatisfy { $0.reason == .pageNumber })
+        // Alone, or out of step with its neighbour, it could be the paragraph's last word: kept.
+        #expect(run([page("7")]).result.removed.isEmpty)
+        #expect(run([page("7"), page("12")]).result.removed.isEmpty)
+    }
+
+    @Test func smallEpigraphAtThePageTopIsKept() {
+        var p = PageBuilder()
+        p.line("Love all, trust a few.", y: 25, size: 9)
+        p.line("— Shakespeare", y: 40, size: 9)
+        p.paragraph(PageBuilder.filler(6), top: 100)
+        #expect(run([bodyPage(), p]).result.removed.isEmpty)
+    }
+
+    @Test(arguments: ["Love all, trust a few.", "— Shakespeare", "-Shakespeare", "–Shakespeare", "― Shakespeare"])
+    func smallSentenceOrAttributionFollowedByAGapIsKept(_ text: String) {
+        #expect(run([bodyPage(), bodyPage(header: text)]).result.removed.isEmpty)
+    }
+
     // MARK: - Notes section (Milestone 1.2 follow-up)
 
     @Test func runningHeaderInsideNotesIsDropped() {
