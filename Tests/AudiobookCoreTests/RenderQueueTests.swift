@@ -18,12 +18,17 @@ actor FakeSynthesizer: ParagraphSynthesizing {
     private var heldCalls: Set<Int> = []
     private var heldWaiters: [Int: [CheckedContinuation<Void, Never>]] = [:]
 
-    init(hold: Set<Int> = []) {
+    /// A call whose text contains this throws, as a speech engine would.
+    private let failOn: String?
+
+    init(hold: Set<Int> = [], failOn: String? = nil) {
         self.hold = hold
+        self.failOn = failOn
     }
 
     func render(_ paragraph: CleanedParagraph, settings: RenderSettings, to fileURL: URL) async throws -> ParagraphAudio {
         calls.append(paragraph.text)
+        if let failOn, paragraph.text.contains(failOn) { throw RenderError.speechFailed("The voice broke.") }
         let number = calls.count
         if hold.contains(number) {
             await withTaskCancellationHandler {
@@ -136,7 +141,7 @@ private struct TestBook {
     var chapterIDs: [UUID] { plan.chapters.map(\.id) }
 
     init(tag: String, title: String = "Book", chapters: Int = 2, paragraphs: Int = 3,
-         chapterTitles: [String]? = nil, emptyChapters: Set<Int> = []) {
+         chapterTitles: [String]? = nil, emptyChapters: Set<Int> = [], extraParagraphs: [String] = []) {
         self.tag = tag
         var pages: [PageBuilder] = []
         var list: [Chapter] = []
@@ -148,6 +153,11 @@ private struct TestBook {
                 for p in 0..<paragraphs {
                     top = page.paragraph(TestBook.lines(tag: tag, chapter: c, paragraph: p), top: top,
                                          firstLineIndent: 18, lastLineWidth: 120)
+                    if p < extraParagraphs.count {
+                        // Set as a subheading, so it stays a paragraph of its own.
+                        page.heading(extraParagraphs[p], y: top + 15)
+                        top += 45
+                    }
                 }
             }
             pages.append(page)
@@ -454,6 +464,62 @@ private func cachedFiles(_ env: Env, _ book: TestBook, chapter: UUID) -> [String
         #expect(statuses(events, chapter: ids[0]).last == .failed(message: message))
         #expect(statuses(events, chapter: ids[1]).last?.isFinished == true)
         #expect(await synth.calls == book.spoken(1, paragraphs: 2))
+    }
+
+    @Test func textWithNothingToSayIsLeftOut() async throws {
+        let env = Env()
+        defer { env.cleanup() }
+        let book = TestBook(tag: "Nu", chapters: 1, paragraphs: 2, extraParagraphs: ["…", "”"])
+        // One of each follows a paragraph, and stays a paragraph of its own after cleaning (which drops "}" and "***").
+        let cleaned = BookImporter(booksDirectory: env.books).cleanedChapter(
+            document: book.document, range: book.plan.chapters[0].range, bookID: book.plan.bookID,
+            isBodyChapter: true, fallbackTitle: "Chapter 1")
+        #expect(cleaned.paragraphs.map(\.text).filter { $0 == "…" || $0 == "”" } == ["…", "”"])
+
+        let synth = FakeSynthesizer()
+        let queue = env.queue(book, synthesizer: synth)
+        let stream = await queue.events()
+        await queue.enqueue(book.plan, coverImage: nil)
+        let events = await collect(stream, until: allTerminal(book.chapterIDs))
+
+        #expect(statuses(events, chapter: book.chapterIDs[0]).last?.isFinished == true)
+        #expect(await synth.calls == book.spoken(0, paragraphs: 2))
+    }
+
+    @Test func charactersWithNoSoundAreLeftOut() async throws {
+        let env = Env()
+        defer { env.cleanup() }
+        let book = TestBook(tag: "Omicron", chapters: 1, paragraphs: 2, extraParagraphs: ["²", "ʼ"])
+        // Both reach the queue as paragraphs of their own.
+        let cleaned = BookImporter(booksDirectory: env.books).cleanedChapter(
+            document: book.document, range: book.plan.chapters[0].range, bookID: book.plan.bookID,
+            isBodyChapter: true, fallbackTitle: "Chapter 1")
+        #expect(cleaned.paragraphs.map(\.text).filter { $0 == "²" || $0 == "ʼ" } == ["²", "ʼ"])
+
+        let synth = FakeSynthesizer()
+        let queue = env.queue(book, synthesizer: synth)
+        let stream = await queue.events()
+        await queue.enqueue(book.plan, coverImage: nil)
+        let events = await collect(stream, until: allTerminal(book.chapterIDs))
+
+        #expect(statuses(events, chapter: book.chapterIDs[0]).last?.isFinished == true)
+        #expect(await synth.calls == book.spoken(0, paragraphs: 2))
+    }
+
+    @Test func aSynthesisErrorFailsTheChapter() async throws {
+        let env = Env()
+        defer { env.cleanup() }
+        let book = TestBook(tag: "Xi", chapters: 2, paragraphs: 2)
+        let queue = env.queue(book, synthesizer: FakeSynthesizer(failOn: "chapter 0 part 1"))
+        let stream = await queue.events()
+        let ids = book.chapterIDs
+
+        await queue.enqueue(book.plan, coverImage: nil)
+        let events = await collect(stream, until: allTerminal(ids))
+
+        let message = try #require(RenderError.speechFailed("The voice broke.").errorDescription)
+        #expect(statuses(events, chapter: ids[0]).last == .failed(message: message))
+        #expect(statuses(events, chapter: ids[1]).last?.isFinished == true)
     }
 
     @Test func missingOutputFolderFailsEveryChapter() async throws {

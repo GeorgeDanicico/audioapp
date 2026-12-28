@@ -318,7 +318,7 @@ public actor RenderQueue {
         }
     }
 
-    /// The spoken chapter title followed by the cleaned paragraphs that have text.
+    /// The spoken chapter title followed by the cleaned paragraphs, leaving out any with nothing speakable.
     private func speakList(for chapter: Chapter, bookID: UUID) throws -> [CleanedParagraph] {
         let document: ExtractedDocument
         if let cached = documentCache, cached.bookID == bookID {
@@ -330,10 +330,10 @@ public actor RenderQueue {
         let cleaned = BookImporter(booksDirectory: booksDirectory).cleanedChapter(
             document: document, range: chapter.range, bookID: bookID,
             isBodyChapter: chapter.kind == .body, fallbackTitle: chapter.title)
-        let body = cleaned.paragraphs.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let body = cleaned.paragraphs.filter(\.text.isSpeakable)
         guard !body.isEmpty else { throw RenderError.emptyChapter }
         let title = cleaned.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? chapter.title : cleaned.title
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return body }
+        if !title.isSpeakable { return body }
         return [CleanedParagraph(text: title, sentences: [], isHeading: true)] + body
     }
 
@@ -383,5 +383,22 @@ public actor RenderQueue {
 
     private func removeContinuation(_ id: UUID) {
         continuations[id] = nil
+    }
+}
+
+extension String {
+    /// Whether there is anything to say: at least one letter or number that has a sound. Speech engines fail on
+    /// text such as "}", "²" or "ʼ".
+    var isSpeakable: Bool { contains { ($0.isLetter || $0.isNumber) && !$0.isRaisedOrModifier } }
+}
+
+extension Character {
+    /// A superscript or subscript digit, or a modifier letter such as "ʼ" or "ⁿ": it has no sound of its own.
+    var isRaisedOrModifier: Bool {
+        guard let scalar = unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0xB2, 0xB3, 0xB9, 0x2070...0x209F: return true
+        default: return scalar.properties.generalCategory == .modifierLetter
+        }
     }
 }

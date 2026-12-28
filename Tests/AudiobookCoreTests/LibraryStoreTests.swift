@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import Testing
 @testable import AudiobookCore
 
@@ -102,16 +103,56 @@ struct LibraryStoreTests {
         #expect(throws: (any Error).self) { try store.loadDocument(for: UUID()) }
     }
 
-    @Test("Detection loads the stored document when the outline was already checked")
-    func detectionSkipsCheckedBooks() throws {
+    /// Stores a book whose document has no `extractorVersion`, as older builds saved it, with an outdated line.
+    private func saveOldBook(_ store: LibraryStore, id: UUID, pageCount: Int? = nil, pdf: Data?) throws {
+        var old = LineExtractor().extract(try #require(PDFDocument(url: Fixture.withOutline.url)))
+        old.extractorVersion = nil
+        old.outline = nil
+        old.pages[0].lines[0].text = "outdated"
+        if let pageCount { old.pages.removeLast(old.pages.count - pageCount) }
+        let importer = BookImporter(booksDirectory: store.booksDirectory)
+        try importer.saveDocument(old, bookID: id)
+        let json = try String(contentsOf: importer.documentURL(bookID: id), encoding: .utf8)
+        #expect(!json.contains("extractorVersion"))
+        try pdf?.write(to: store.pdfURL(for: id))
+    }
+
+    @Test("A document from an older extractor is extracted again once")
+    func refreshesOldDocument() throws {
         let (store, root) = makeStore()
         defer { try? FileManager.default.removeItem(at: root) }
         let id = UUID()
-        let doc = document(pages: 2)
-        try BookImporter(booksDirectory: store.booksDirectory).saveDocument(doc, bookID: id)
-        try store.saveFiles(for: id, coverPNG: nil)
-        #expect(try store.loadDocumentForDetection(for: id) == doc)
-        #expect(!FileManager.default.fileExists(atPath: store.coverURL(for: id).path))
+        try saveOldBook(store, id: id, pdf: Data(contentsOf: Fixture.withOutline.url))
+
+        let first = try store.loadDocument(for: id)
+        #expect(first == LineExtractor().extract(try #require(PDFDocument(url: Fixture.withOutline.url))))
+        #expect(first.extractorVersion == LineExtractor.version)
+        #expect(first.outline != nil)
+
+        // Change the saved copy: a second extraction would undo it.
+        var saved = first
+        saved.pages[0].lines[0].text = "from disk"
+        try JSONEncoder().encode(saved).write(to: store.folder(for: id).appendingPathComponent("dev-document.json"))
+        #expect(try store.loadDocument(for: id) == saved)
+        #expect(try store.loadDocumentForDetection(for: id) == saved)
+    }
+
+    @Test("A document that cannot be extracted again is used as stored", arguments: ["missing", "unreadable", "other pages"])
+    func refreshFallsBack(problem: String) throws {
+        let (store, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let pdf: Data? = switch problem {
+        case "missing": nil
+        case "unreadable": Data("not a PDF".utf8)
+        default: try Data(contentsOf: Fixture.withOutline.url)
+        }
+        try saveOldBook(store, id: id, pageCount: problem == "other pages" ? 9 : nil, pdf: pdf)
+        let loaded = try store.loadDocument(for: id)
+        #expect(loaded.pages[0].lines[0].text == "outdated")
+        #expect(loaded.extractorVersion == nil)
+        let names = try FileManager.default.contentsOfDirectory(atPath: store.folder(for: id).path)
+        #expect(!names.contains("dev-document.json"))
     }
 
     @Test("Removing files deletes the book's folder and tolerates a missing one")

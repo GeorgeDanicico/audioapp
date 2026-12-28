@@ -28,6 +28,7 @@ A player in the app plays the files and keeps your position in each book.
 | [Library](#library) | Shows all your books |
 | [Chapters](#chapters) | Finds the chapters and lets you select them |
 | [Create the audiobook](#create-the-audiobook) | Makes one M4A file for each chapter |
+| [Find missing text](#find-missing-text) | Shows removed text and checks the audio |
 | [Voice and speed](#voice-and-speed) | Sets the voice that reads the book |
 | [Kokoro voices](#kokoro-voices) | Reads the book with a natural voice |
 | [Compare the voices](#compare-the-voices) | Gives samples and rendering times |
@@ -133,7 +134,15 @@ You can listen to a chapter when its file is ready.
 If you quit the app before the audiobook is complete, the app continues when you open it again.
 It does not make the finished parts again.
 
-The app removes page headers, page numbers and footnotes before the voice reads the text.
+The app removes these parts before the voice reads the text:
+
+- Page headers, page footers and page numbers
+- Footnotes at the bottom of a page
+- Program code
+
+The app can still read some code, for example assembly language or a long list of text values.
+The app removes notes at the end of a chapter when they are at the bottom of a page.
+It can read them when they are higher on the page or continue on the next page.
 
 The files go into your output folder. Each book has its own folder:
 
@@ -155,6 +164,25 @@ To use a different output folder:
 2. Click **Change…**.
 3. Select a folder.
 4. Click **Choose**.
+
+### Find missing text
+
+To see the text that the app removed from a chapter:
+
+1. Open the **Chapters** tab of the book.
+2. Control-click the chapter. Then select **Show Removed Text…**.
+
+The list shows the page, the reason and the text of each removed line.
+To see a line on its page, double-click it.
+
+To compare the audio of a finished chapter with its text:
+
+1. Control-click the chapter.
+2. Select **Check Audio…**.
+
+Your Mac makes a transcript of the audio. Then the app shows each part of three or more words that the audio does not have.
+The app does this check only when you ask for it, and it downloads nothing.
+The check is not possible if your Mac does not have a speech model for the language of the voice.
 
 ### Voice and speed
 

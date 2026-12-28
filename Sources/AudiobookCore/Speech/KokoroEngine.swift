@@ -12,7 +12,9 @@ public actor KokoroEngine {
     /// 1: full-precision vocoder and the pronunciation table.
     /// 2: plurals derived from their singular ("utilities", "quantities").
     /// 3: short sentences spoken together (`KokoroRenderer.groups`), in one pass (`.packed`); "liv"/"livs".
-    public static let version = 3
+    /// 4: sentences with no letter or number are left out instead of failing the chapter; so are lone superscripts
+    /// and modifier letters, and circled and other compatibility characters are said as plain ones.
+    public static let version = 4
 
     public enum State: Sendable, Equatable {
         /// Not downloaded yet.

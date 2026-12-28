@@ -64,6 +64,93 @@ struct SpeechTextShaperTests {
         }
     }
 
+    @Test(arguments: [
+        ("−5 degrees", "minus 5 degrees"),
+        ("It fell to −5.", "It fell to minus 5."),
+        ("10−4 is six.", "10 minus 4 is six."),
+        ("The − sign.", "The − sign."),
+        ("A 3 × 4 grid, 5×6.", "A 3 times 4 grid, 5 times 6."),
+        ("The × marks it.", "The × marks it."),
+        // Powers.
+        ("5² and 2³.", "5 squared and 2 cubed."),
+        ("5 m², 3 cm³, 2 km², 9 ft², 4 mi², 6mm² and E = mc².",
+         "5 m squared, 3 cm cubed, 2 km squared, 9 ft squared, 4 mi squared, 6mm squared and E = mc squared."),
+        ("10⁶ or 10¹² or 10²³.", "10 to the power of 6 or 10 to the power of 12 or 10 to the power of 23."),
+        ("The point¹ of the sum² and the room⁶.", "The point of the sum and the room."),
+        ("10⁻⁶ metres, 10⁻² more.", "10 to the power of minus 6 metres, 10 to the power of minus 2 more."),
+        ("1024², 1499², 2100³, 11984² and 3.1984².",
+         "1024 squared, 1499 squared, 2100 cubed, 11984 squared and 3.1984 squared."),
+        // After a year a superscript is a footnote mark.
+        ("In 1984² and 1929¹², not 1500³ or 2099⁶.", "In 1984 and 1929, not 1500 or 2099."),
+        ("From 1914–1918³ on (1945).² Later.", "From 1914 to 1918 on (1945). Later."),
+        // Subscripts.
+        ("H₂O and C₆H₁₂O₆.", "H 2 O and C 6 H 12 O 6."),
+        ("Take x₁.", "Take x 1."),
+        ("CO₂ and CO2 levels.", "C O 2 and C O 2 levels."),
+        ("The CO20 model and CO alone.", "The CO20 model and CO alone."),
+        // Ranges in brackets keep their numbers.
+        ("A value in [0, 1].", "A value in 0, 1."),
+        ("Scaled to [-1] or [0–9] or [5, 0].", "Scaled to [-1] or 0 to 9 or 5, 0."),
+        ("The range is [1, 10].", "The range is 1, 10."),
+        ("The interval [2, 3], a number between [4, 5], values in [6, 7].",
+         "The interval 2, 3, a number between 4, 5, values in 6, 7."),
+        ("The range [1, 2] and they are [3, 4] with a value in [5, 6].",
+         "The range 1, 2 and they are 3, 4 with a value in 5, 6."),
+        // Citations are still dropped.
+        ("As shown in [3, 4].", "As shown in."),
+        ("This is [12]. It grew[10] fast [20, 30].", "This is. It grew fast."),
+        ("The analysis [1, 2] holds.", "The analysis holds."),
+        // Regnal numbers.
+        ("Louis XIV and Henry VIII met.", "Louis the 14th and Henry the 8th met."),
+        ("Elizabeth II, Pius XII, John Paul II and Benedict XVI.",
+         "Elizabeth the 2nd, Pius the 12th, John Paul the 2nd and Benedict the 16th."),
+        ("Napoleon III's court.", "Napoleon the 3rd's court."),
+        ("The reign of Henry I. It ended.", "The reign of Henry the 1st. It ended."),
+        ("Henry I’s heir was George V.", "Henry the 1st’s heir was George the 5th."),
+        ("Then with Henry I went home.", "Then with Henry I went home."),
+        ("Tell George I’m here.", "Tell George I’m here."),
+        ("World War II and Malcolm X.", "World War II and Malcolm X."),
+        ("Henry IIII and Louis XL.", "Henry IIII and Louis XL."),
+        // A middle initial is not a regnal number.
+        ("George V. Higgins wrote it.", "George V Higgins wrote it."),
+        ("William I. Thomas and James V. Forrestal met John V. Lindsay.",
+         "William I Thomas and James V Forrestal met John V Lindsay."),
+        ("Richard X. Smith and George V. A. Higgins.", "Richard X Smith and George V A Higgins."),
+        ("He saw George V. The king left.", "He saw George the 5th. The king left."),
+        ("After Henry VIII. Nobody came.", "After Henry the 8th. Nobody came."),
+        // AT&T.
+        ("AT&T and R&D.", "A T and T and R and D."),
+    ])
+    func symbolsAreSpelledOutForTheEar(_ input: String, _ expected: String) {
+        #expect(SpeechTextShaper.shape(input) == expected)
+    }
+
+    @Test(arguments: [
+        ("SRP: THE SINGLE RESPONSIBILITY PRINCIPLE", "SRP: The Single Responsibility Principle."),
+        ("THE TCP/IP STACK AND I/O", "The TCP/IP Stack and I/O."),
+        ("TRUE AND/OR FALSE", "True And/or False."),
+        ("WHY MY GYM", "Why My Gym."),
+        ("LOUIS XIV OF FRANCE", "Louis the 14th of France."),
+        ("THE AT&T STORY", "The A T and T Story."),
+        ("MR. AND MRS. SMITH VS. DR. JONES", "Mr. and Mrs. Smith Vs. Dr. Jones."),
+        ("MR SMITH OF SMITH LTD", "Mr Smith of Smith Ltd."),
+        ("ST. JOHN THE BAPTIST", "St. John the Baptist."),
+        ("LT. DAN AND SGT. PEPPER ON SUNSET BLVD.", "Lt. Dan and Sgt. Pepper on Sunset Blvd."),
+    ])
+    func acronymsStayUppercaseInTitleCase(_ input: String, _ expected: String) {
+        #expect(SpeechTextShaper.shape(input, isHeading: true) == expected)
+    }
+
+    @Test func shapedSymbolSentencesCanStillBeFoundInTheShapedParagraph() {
+        let text = "Louis XIV paid AT&T −5 dollars. The range is [1, 10] in m². Water is H₂O, not CO₂."
+        let paragraph = SentenceSplitter().split(DraftParagraph(text: text), startIndex: 0)
+        let shaped = SpeechTextShaper.shape(paragraph)
+        #expect(shaped.sentences.count == 3)
+        for sentence in shaped.sentences {
+            #expect(shaped.text.contains(sentence.text), "\(sentence.text) not in \(shaped.text)")
+        }
+    }
+
     @Test func middleInitialsLoseTheirPeriod() {
         #expect(SpeechTextShaper.shape("“Jesse L. Livermore, the operator, is missing,” it said.")
                 == "“Jesse L Livermore, the operator, is missing,” it said.")

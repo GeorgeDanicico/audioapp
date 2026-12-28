@@ -67,6 +67,8 @@ These decisions are settled and shape the rest of the design.
 1. Chapters render in reading order from the first included section; a progress bar shows each chapter's state.
 2. A chapter becomes playable as soon as its file is finished.
 3. Pressing play on a chapter that is not rendered yet moves it to the front of the queue.
+4. Control-clicking a chapter offers **Show Removed Text…**: the lines cleanup left out, with page and reason. A double-click opens the line in the Pages tab.
+5. A finished chapter also offers **Check Audio…**: the app transcribes the file on the Mac and lists runs of three or more words the audio lacks. It runs only on request, downloads nothing and saves nothing.
 
 **Playback**
 
@@ -107,11 +109,20 @@ Everything up to chapter review runs once per import; everything after it runs p
 | Library | Books, chapters, voices, progress; persisted | SwiftData |
 | PDFIngest | Text with font info, title, author, cover image from page 1 | PDFKit |
 | ChapterDetector | PDF outline first, then typography and "Chapter N" / "Book One" patterns, then an on-device model as a tie-breaker | PDFKit, FoundationModels |
-| TextCleaner | Strip running headers, footers, page numbers; join hyphenated words and wrapped lines; fix ligatures; drop footnote markers; split sentences | NaturalLanguage |
+| TextCleaner | Strip running headers, footers, page numbers, footnotes and code; join hyphenated words and wrapped lines; fix ligatures; drop footnote markers; split sentences (see Cleanup steps) | NaturalLanguage |
 | SpeechRenderer | Speak one paragraph at a time into audio buffers; record when each sentence starts | AVFAudio (`AVSpeechSynthesizer.write`) |
 | AudioEncoder | Convert buffers to one fixed format, write AAC `.m4a` with title, book, author, track number, cover | AVFoundation |
 | RenderQueue | Ordered queue with priority jumps, cancel, resume after quit or crash | Swift concurrency (actor) |
 | Player | Playback, speed, skip, sleep timer, saving position as chapter + sentence | AVFoundation, MediaPlayer |
+
+### Cleanup steps
+
+When it is unclear whether text is body or page furniture, it is kept: an extra line read aloud is better than a lost sentence. Every dropped line is recorded with its page and reason.
+
+1. Page furniture: running heads, footers and page numbers. Heading-sized lines stay unless they repeat as a running head or match the chapter title. Epigraphs with their attributions and body-like numbers that the page sequence does not confirm also stay.
+2. Footnotes: small text at the bottom of a page, from the first line that starts a note whose number, or whose symbol (`*`, `†`, `‡`, `§`), matches a marker in the chapter's text, or as the lowercase continuation of the previous page's notes. Position decides, not the place in the chapter: notes at the end of a chapter are removed when they are at the bottom of a page, and can still be read when they are higher up or continue on the next page.
+3. Code (`CodeFilter`): runs of small or monospace lines that mostly look like code, the e-book's "view code image" links and lines with only symbols. Code is skipped silently. Listings with few signs of code, such as assembly language or long lists of strings, can still be read.
+4. Lines are then normalized and joined into paragraphs, hyphens are resolved and sentences are split.
 
 ### Technical rules
 
