@@ -150,6 +150,14 @@ struct RenderStore: Sendable {
         JSONFile.readIfPresent(ChapterRenderState.self, from: stateURL(bookID, chapterID: chapterID))
     }
 
+    /// Finished chapter files of the book that are still on disk, also of chapters no longer in its plan.
+    func readyFiles(_ bookID: UUID) -> [URL] {
+        let folder = renderDirectory(bookID).appendingPathComponent("state", isDirectory: true)
+        let states = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return states.compactMap { JSONFile.readIfPresent(ChapterRenderState.self, from: $0)?.ready?.fileURL }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     func saveState(_ state: ChapterRenderState, bookID: UUID, chapterID: UUID) throws {
         try JSONFile.write(state, to: stateURL(bookID, chapterID: chapterID))
     }

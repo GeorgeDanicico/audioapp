@@ -281,8 +281,9 @@ final class LibraryModel {
         save()
     }
 
-    /// Removes the book and the app's own copy of its PDF. The original file is untouched.
-    func remove(_ id: UUID) {
+    /// Removes the book and everything the app keeps for it. Its finished audio goes to the Trash when
+    /// `trashingAudio` is set, else it stays. The original PDF is untouched.
+    func remove(_ id: UUID, trashingAudio: Bool) {
         path.removeAll { $0 == id }
         books.removeAll { $0.id == id }
         covers[id] = nil
@@ -295,6 +296,16 @@ final class LibraryModel {
         save()
         Task {
             await onBookRemoved(id)
+            if trashingAudio {
+                for url in store.audioItems(for: id) {
+                    do {
+                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    } catch {
+                        alerts.append(LibraryAlert(title: "Could not move the audio to the Trash",
+                                                   message: "\(url.path): \(error.localizedDescription)"))
+                    }
+                }
+            }
             do {
                 try store.removeFiles(for: id)
             } catch {

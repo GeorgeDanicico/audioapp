@@ -26,9 +26,16 @@ struct LibraryView: View {
                             isPresented: Binding(get: { bookToRemove != nil },
                                                  set: { if !$0 { bookToRemove = nil } }),
                             presenting: bookToRemove) { book in
-            Button("Remove", role: .destructive) { library.remove(book.id) }
+            Button("Delete Book and Audio", role: .destructive) { library.remove(book.id, trashingAudio: true) }
+            Button("Delete Book, Keep Audio") { library.remove(book.id, trashingAudio: false) }
         } message: { _ in
-            Text("The app’s copy of the PDF is deleted. Your original file is not touched.")
+            Text("""
+                “Delete Book and Audio” deletes all of this book’s data: the app’s copy of the PDF, chapters, \
+                listening position and audiobook files. The folder with the audiobook files goes to the Trash; \
+                the rest is deleted immediately.
+
+                Your original PDF is not touched.
+                """)
         }
     }
 

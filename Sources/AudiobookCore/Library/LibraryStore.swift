@@ -112,6 +112,19 @@ public struct LibraryStore: Sendable {
         return fresh
     }
 
+    /// What to delete from the output folder to remove the book's finished audio: its whole audio folder, which
+    /// also covers files left by earlier renders. When another book with the same title uses that folder too,
+    /// only this book's own chapter files. Reads the render state, so call it before `removeFiles(for:)`.
+    public func audioItems(for id: UUID) -> [URL] {
+        let store = RenderStore(booksDirectory: booksDirectory)
+        let otherFolders = Set(store.allPlans().filter { $0.plan.bookID != id }
+            .map { RenderFileNames.sanitize($0.plan.bookTitle).lowercased() })
+        let filesByFolder = Dictionary(grouping: store.readyFiles(id)) { $0.deletingLastPathComponent() }
+        return filesByFolder.flatMap { folder, files in
+            otherFolders.contains(folder.lastPathComponent.lowercased()) ? files : [folder]
+        }
+    }
+
     public func removeFiles(for id: UUID) throws {
         let url = folder(for: id)
         if FileManager.default.fileExists(atPath: url.path) {
