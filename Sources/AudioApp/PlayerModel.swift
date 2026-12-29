@@ -62,6 +62,13 @@ final class PlayerModel {
     /// 1-based number of the current chapter among `chapters`, if any.
     var currentChapterNumber: Int? { chapters.first { $0.id == currentChapterID }?.number }
 
+    /// What to highlight in the current chapter's text right now; nil while its file is not loaded. Not observable:
+    /// the reader asks for it again and again while playing.
+    func readAlongHighlight() -> ReadAlongHighlight? {
+        guard loadedChapterID != nil, loadingChapterID == nil, let engine, let loadedTimings else { return nil }
+        return PositionMapper.highlight(at: engine.liveTime, timings: loadedTimings)
+    }
+
     // MARK: - Private state
 
     /// A chapter chosen to play that is not rendered yet; it is loaded once its status turns `.ready`.
@@ -284,14 +291,23 @@ final class PlayerModel {
         goToChapter(ids[index + 1])
     }
 
-    /// Seeks to `seconds` in the current chapter.
-    func scrub(to seconds: Double) {
+    /// Seeks to `seconds` in the current chapter, keeping the playing state unless `thenPlay`.
+    func scrub(to seconds: Double, thenPlay: Bool = false) {
         guard let engine, loadedChapterID != nil, loadingChapterID == nil else { return }
         let token = self.token
         Task { [weak self] in
             await engine.seek(to: max(0, seconds))
             self?.seekFinished(token: token)
+            if thenPlay { self?.playAfterSeek(token: token) }
         }
+    }
+
+    /// Plays from the word at `offset` (UTF-16) in a sentence of the current chapter, or from the start of the
+    /// sentence when its words have no times.
+    func play(fromSentence index: Int, offset: Int) {
+        guard let loadedTimings,
+              let seconds = PositionMapper.seconds(ofSentence: index, offset: offset, timings: loadedTimings) else { return }
+        scrub(to: seconds, thenPlay: true)
     }
 
     /// Sets the speed (clamped to `PlaybackSpeed.range`), saved for this book.
@@ -649,6 +665,17 @@ final class PlayerModel {
         elapsed = engine.currentTime
         if engine.duration <= 0 || engine.currentTime < engine.duration { loadedAtEnd = false }
         if !isPlaying { savePosition() }
+    }
+
+    /// Starts playback after a seek, also in a book that had been played to its end.
+    private func playAfterSeek(token: Int) {
+        // Still at the end: a newer seek replaced this one before it moved.
+        guard token == self.token, loadedChapterID != nil, loadingChapterID == nil, !isPlaying, !loadedAtEnd else { return }
+        if var state = bookState, state.isFinished {
+            state.isFinished = false
+            bookState = state
+        }
+        resumeCurrent()
     }
 
     // MARK: - Sleep timer

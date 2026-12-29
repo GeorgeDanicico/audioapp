@@ -12,7 +12,8 @@ import Foundation
 /// in "the letter I wrote"; a middle initial
 /// loses its period ("Jesse L. Livermore"), so Kokoro does not end the sentence there; an opening single
 /// quote becomes `'`, so Kokoro does not glue the quoted word to the one before ("an ‘edge’"); "$20k" (also
-/// M/B, £ and €) becomes "20 thousand dollars"; "read" after have/was/... is respelled so it is said as the past
+/// M/B, £ and €) becomes "20 thousand dollars", and so does "20k$", with the sign last ("20$" → "20 dollars",
+/// "1$" → "1 dollar"); "read" after have/was/... is respelled so it is said as the past
 /// participle, and the verb "live"/"lives" as "liv"/"livs" (`respellLive`; Kokoro knows only the adjective
 /// /laɪv/); a heading's leading
 /// number loses its full stop ("6. Tails, You Win" → "6: Tails, You Win") and the spoken chapter title (a
@@ -25,7 +26,7 @@ import Foundation
 /// still be found in the shaped paragraph for timing. Pure. Bump `version` whenever the output changes,
 /// so chapters rendered with older rules are rendered again.
 public enum SpeechTextShaper {
-    public static let version = 7
+    public static let version = 8
 
     /// The paragraph with its text and sentences shaped; sentence indexes are kept.
     public static func shape(_ paragraph: CleanedParagraph) -> CleanedParagraph {
@@ -145,6 +146,23 @@ public enum SpeechTextShaper {
         Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)\s?[kK]\b"#, "$1 thousand euros"),
         Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)\b"#, "$1 million euros"),
         Rule(#"€\s?(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)\b"#, "$1 billion euros"),
+        // The same with the sign last: Kokoro read "20k$" as "twenty k dollar". The sign must touch the number or
+        // its suffix and not be followed by a digit, where it belongs to the next amount ("5 $20", "5$20").
+        Rule(#"(\d[\d,]*(?:\.\d+)?)\s?[kK]\$(?!\d)"#, "$1 thousand dollars"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn|MM)\$(?!\d)"#, "$1 million dollars"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn|BN)\$(?!\d)"#, "$1 billion dollars"),
+        Rule(#"(?<![\d.,])1\$(?!\d)"#, "1 dollar"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)\$(?!\d)"#, "$1 dollars"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)\s?[kK]£(?!\d)"#, "$1 thousand pounds"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)£(?!\d)"#, "$1 million pounds"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)£(?!\d)"#, "$1 billion pounds"),
+        Rule(#"(?<![\d.,])1£(?!\d)"#, "1 pound"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)£(?!\d)"#, "$1 pounds"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)\s?[kK]€(?!\d)"#, "$1 thousand euros"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)(?:[mM]|mn)€(?!\d)"#, "$1 million euros"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)(?:[bB]|bn)€(?!\d)"#, "$1 billion euros"),
+        Rule(#"(?<![\d.,])1€(?!\d)"#, "1 euro"),
+        Rule(#"(\d[\d,]*(?:\.\d+)?)€(?!\d)"#, "$1 euros"),
         // Abbreviations.
         Rule(#"\bMr\.(?=\s)"#, "Mister"),
         Rule(#"\bMrs\.(?=\s)"#, "Missus"),

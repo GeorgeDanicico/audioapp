@@ -155,6 +155,32 @@ import Foundation
                                    SentenceTiming(index: 3, startSeconds: 0.9)])
     }
 
+    @Test func joinShiftsWordsByThePreviousPieceAndTheGap() {
+        func word(_ location: Int, _ start: Double) -> WordTiming {
+            WordTiming(location: location, length: 2, startSeconds: start)
+        }
+        let pieces = [KokoroRenderer.Piece(sentenceIndex: 1, samples: [1, 1, 1, 1], words: [[word(0, 0), word(3, 0.25)]]),
+                      // The first word of sentence 3 is timed just before the sentence.
+                      KokoroRenderer.Piece(sentences: [2, 3], starts: [0, 5], samples: [Float](repeating: 1, count: 8),
+                                           words: [[word(0, 0.125)], [word(0, 0.5), word(3, 0.75)]]),
+                      KokoroRenderer.Piece(sentenceIndex: 4, samples: [1])]
+        let joined = KokoroRenderer.join(pieces, sampleRate: 8, gap: 0.5)
+        // Piece 2 starts after 4 samples and a gap of 4: at 1 s.
+        #expect(joined.offsets == [
+            SentenceTiming(index: 1, startSeconds: 0, words: [word(0, 0), word(3, 0.25)]),
+            SentenceTiming(index: 2, startSeconds: 1, words: [word(0, 1.125)]),
+            SentenceTiming(index: 3, startSeconds: 1.625, words: [word(0, 1.625), word(3, 1.75)]),
+            SentenceTiming(index: 4, startSeconds: 2.5),
+        ])
+    }
+
+    @Test func partsKeepTheDisplayedText() {
+        let p = SentenceSplitter().split(DraftParagraph(text: "He paid $20k for it. Look at me."), startIndex: 0)
+        let parts = KokoroRenderer.speakItems(SpeechTextShaper.shape(p), displayed: p).flatMap(\.parts)
+        #expect(parts.map(\.text) == ["He paid 20 thousand dollars for it.", "Look at me."])
+        #expect(parts.map(\.displayed) == ["He paid $20k for it.", "Look at me."])
+    }
+
     @Test func sentencesLeftOutOfACallStartWithTheNextSpokenOne() {
         let starts = KokoroRenderer.startsForAll
         #expect(starts([0, 40], [true, false, true], 90) == [0, 40, 40])
@@ -234,6 +260,74 @@ import Foundation
         #expect(try AVAudioFile(forReading: url).length == 12_000)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".tmp.caf") }
         #expect(leftovers.isEmpty)
+    }
+}
+
+@Suite struct KokoroSpokenWordsTests {
+    /// Runs `spokenWords` on passes of phonemes, each token lasting one frame of 0.1 s, and gives each word as
+    /// "text@frame". The 50 ms delay is added back.
+    private func words(_ passes: [String], _ text: String, phonemes: String? = nil, trimmed: Range<Int> = 0..<100_000,
+                       counts: [String: Int] = [:]) async -> [String]? {
+        let ids: [Int32] = passes.flatMap { [0] + $0.map { $0 == " " ? 16 : 50 } + [0] }
+        return await KokoroRenderer.spokenWords(
+            inputIds: ids, durations: [Int32](repeating: 1, count: ids.count),
+            phonemes: phonemes ?? passes.joined(separator: " "), normalizedText: text, samplesPerFrame: 100,
+            trimmed: trimmed, sampleRate: 1000, groupCount: { word in
+                if counts[word] == nil { Issue.record("Asked about \(word)") }
+                return counts[word] ?? 0
+            })?.map { "\($0.text)@\(Int((($0.startSeconds + KokoroRenderer.wordDelay) * 10).rounded()))" }
+    }
+
+    @Test func oneGroupPerWord() async {
+        #expect(await words(["ðə kæt sæt."], "The cat sat.") == ["The@1", "cat@4", "sat.@8"])
+        // A dash alone is a group and a word without a letter.
+        #expect(await words(["kæt — sæt"], "cat — sat") == ["cat@1", "sat@7"])
+    }
+
+    @Test func durationsDelayAndTrimmedPartGiveTheTime() async {
+        func starts(trimmed: Range<Int>) async -> [Double]? {
+            await KokoroRenderer.spokenWords(
+                inputIds: [0, 50, 51, 16, 52, 0], durations: [3, 2, 4, 1, 5, 2], phonemes: "aɪ ɡ", normalizedText: "I go",
+                samplesPerFrame: 100, trimmed: trimmed, sampleRate: 1000, groupCount: { _ in 0 })?.map(\.startSeconds)
+        }
+        // Frames 3 and 10, less 50 ms and the 200 samples cut.
+        #expect(await starts(trimmed: 200..<1700) == [0.05, 0.75])
+        // Never outside the audio.
+        #expect(await starts(trimmed: 290..<800) == [0, 0.51])
+    }
+
+    @Test func openingQuoteAloneIsNoWord() async {
+        #expect(await words(["“ aɪ noʊ,”"], "“I know,”") == ["“I@3", "know,”@6"])
+    }
+
+    @Test func wordsOfSeveralGroups() async {
+        #expect(await words(["ðə jˈu ˈɛs wˈʌn"], "The US won", counts: ["US": 2]) == ["The@1", "US@4", "won@12"])
+        #expect(await words(["ə stˈeɪt ʌv ðə ˈɑɹt læb."], "A state-of-the-art lab.", counts: ["state-of-the-art": 4])
+                == ["A@1", "state-of-the-art@3", "lab.@21"])
+    }
+
+    @Test func plainWordsAreNotLookedUp() async {
+        // `words` records an issue when "ip", "Don’t" or "it." is asked about.
+        #expect(await words(["dˈoʊnt ˈɪp jˈu ˈɛs ɪt."], "“Don’t ip US it.”", counts: ["US": 2])
+                == ["“Don’t@1", "ip@8", "US@12", "it.”@20"])
+    }
+
+    @Test func severalPasses() async {
+        // The second pass begins with its own 0 id, and no space.
+        #expect(await words(["hi ðɛɹ.", "ɡoʊ."], "Hi there. Go.") == ["Hi@1", "there.@4", "Go.@10"])
+    }
+
+    @Test func nilWhenTheCountsDoNotMatch() async {
+        // Words against groups: too few, too many, and a lookup that failed.
+        #expect(await words(["ə bi si"], "a b") == nil)
+        #expect(await words(["ə"], "a b") == nil)
+        #expect(await words(["ə jˈu ˈɛs"], "a US", counts: ["US": 3]) == nil)
+        #expect(await words(["ə jˈu ˈɛs"], "a US", counts: ["US": 0]) == nil)
+        // Ids against groups.
+        #expect(await words(["ə bi"], "a b c", phonemes: "ə bi si") == nil)
+        #expect(await KokoroRenderer.spokenWords(
+            inputIds: [0, 50, 0], durations: [1, 1], phonemes: "ə", normalizedText: "a", samplesPerFrame: 1,
+            trimmed: 0..<3, sampleRate: 1, groupCount: { _ in 1 }) == nil)
     }
 }
 

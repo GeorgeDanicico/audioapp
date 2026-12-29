@@ -6,6 +6,7 @@ import Foundation
 
 /// Writes a tiny file per paragraph and records the texts it was asked to speak, in order.
 /// Every paragraph lasts 1 s; sentence k of a paragraph starts at 0.25 × k s.
+/// With `wordOffsets`, every sentence has a one-letter word at each offset from its start.
 /// Calls listed in `hold` (1-based call numbers) wait until `release` or until the calling task is cancelled.
 actor FakeSynthesizer: ParagraphSynthesizing {
     static let duration = 1.0
@@ -21,9 +22,12 @@ actor FakeSynthesizer: ParagraphSynthesizing {
     /// A call whose text contains this throws, as a speech engine would.
     private let failOn: String?
 
-    init(hold: Set<Int> = [], failOn: String? = nil) {
+    private let wordOffsets: [Double]
+
+    init(hold: Set<Int> = [], failOn: String? = nil, wordOffsets: [Double] = []) {
         self.hold = hold
         self.failOn = failOn
+        self.wordOffsets = wordOffsets
     }
 
     func render(_ paragraph: CleanedParagraph, settings: RenderSettings, to fileURL: URL) async throws -> ParagraphAudio {
@@ -42,7 +46,11 @@ actor FakeSynthesizer: ParagraphSynthesizing {
         }
         try Data("caf".utf8).write(to: fileURL)
         let offsets = paragraph.sentences.enumerated().map {
-            SentenceTiming(index: $0.element.index, startSeconds: 0.25 * Double($0.offset))
+            let start = 0.25 * Double($0.offset)
+            let words = wordOffsets.enumerated().map {
+                WordTiming(location: 2 * $0.offset, length: 1, startSeconds: start + $0.element)
+            }
+            return SentenceTiming(index: $0.element.index, startSeconds: start, words: words.isEmpty ? nil : words)
         }
         return ParagraphAudio(duration: Self.duration, sentenceOffsets: offsets, voiceIdentifier: Self.voice)
     }
@@ -486,6 +494,34 @@ private func cachedFiles(_ env: Env, _ book: TestBook, chapter: UUID) -> [String
         let expected = [1.8, 2.05, 3.2, 3.45]
         for (timing, value) in zip(timings.sentences, expected) { #expect(abs(timing.startSeconds - value) < 1e-9) }
         #expect(zip(timings.sentences, timings.sentences.dropFirst()).allSatisfy { $0.startSeconds <= $1.startSeconds })
+    }
+
+    @Test func wordsAreSavedInChapterTime() async throws {
+        let env = Env()
+        defer { env.cleanup() }
+        let book = TestBook(tag: "Pi", chapters: 1, paragraphs: 2)
+        // The first word is early and the third is out of order: both are moved up.
+        let queue = env.queue(book, synthesizer: FakeSynthesizer(wordOffsets: [-0.1, 0.15, 0.1]))
+        let stream = await queue.events()
+        let id = book.chapterIDs[0]
+
+        await queue.enqueue(book.plan, coverImage: nil)
+        _ = await collect(stream, until: allTerminal([id]))
+
+        let timings = try #require(PositionMapper.loadTimings(booksDirectory: env.books, bookID: book.plan.bookID,
+                                                              chapterID: id))
+        #expect(timings.cleanerVersion == TextCleaner.version)
+        // Two paragraphs, at 1.8 and 3.2 s, of two sentences each.
+        #expect(timings.sentences.count == 4)
+        for (sentence, start) in zip(timings.sentences, [1.8, 2.05, 3.2, 3.45]) {
+            let words = try #require(sentence.words)
+            #expect(words.map(\.location) == [0, 2, 4])
+            #expect(words.map(\.length) == [1, 1, 1])
+            for (word, expected) in zip(words, [start, start + 0.15, start + 0.15]) {
+                #expect(abs(word.startSeconds - expected) < 1e-9)
+            }
+            #expect(words.first?.startSeconds == sentence.startSeconds)
+        }
     }
 
     @Test func emptyChapterFailsAndTheNextOneRenders() async throws {

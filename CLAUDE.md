@@ -59,7 +59,7 @@ Use these words in code, tests and UI text.
 - **Book**: one imported PDF. **Document**: its extracted lines.
 - **Chapter**: one detected section, with a **kind** (`front`, `body`, `back`). Only **included** chapters are rendered.
 - **Detect**: find chapters. **Clean**: turn raw lines into speakable text. **Render**: make a chapter's audio file.
-- **Plan**: what to render for one book. **Timings**: when each sentence starts in a chapter file.
+- **Plan**: what to render for one book. **Timings**: when each sentence starts in a chapter file, and when each word starts.
 - **Position**: chapter + sentence + seconds into that sentence. Never a plain timestamp.
 
 ## Where to work
@@ -73,11 +73,13 @@ Use these words in code, tests and UI text.
 | Words are missing from the audio | The chapter's **Show Removed Text…** and **Check Audio…** menu items, then `TextCleaning/` or `Speech/` |
 | Removed text list, audio check | `AudioApp/RemovedTextSheet.swift`, `AudioApp/AudioCheckSheet.swift`, `Speech/AudioTextCheck.swift`; menu items in `AudioApp/ChaptersTab.swift` |
 | A word or number is read badly | `Speech/SpeechTextShaper.swift` |
+| A word highlighted wrongly or at the wrong time | `Speech/WordAligner.swift`, then the voice's renderer in `Speech/` |
 | Voices, speech engine | `Speech/`, then the Voice card in `AudioApp/SettingsView.swift` |
 | Audio format, tags, loudness, pauses | `Encoding/AudioEncoder.swift`, `RenderQueue/RenderModels.swift` |
 | Render order, resume, stop, render status | `RenderQueue/` |
 | Advanced Audio settings | `AudioApp/AudioTuning.swift`, `AudioApp/AdvancedAudioSettings.swift` |
 | Play, seek, speed, sleep timer, saved position | `Playback/`, then `AudioApp/PlayerModel.swift` |
+| Reader: text shown while playing, highlight, auto-scroll | `AudioApp/ReaderView.swift`, then `Playback/PositionMapper.swift` |
 | Media keys, Control Center | `AudioApp/NowPlayingController.swift` |
 | Library grid, import, alerts | `AudioApp/LibraryModel.swift`, `AudioApp/LibraryView.swift` |
 | Book page | `AudioApp/BookDetailView.swift` and its `OverviewTab`, `ChaptersTab`, `PagesTab` |

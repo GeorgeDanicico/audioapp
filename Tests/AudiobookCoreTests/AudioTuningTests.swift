@@ -187,6 +187,23 @@ struct SpeechTextShaperTests {
     }
 
     @Test(arguments: [
+        ("paying 20k$ per year", "paying 20 thousand dollars per year"),
+        ("paying 20 K$ per year", "paying 20 thousand dollars per year"),
+        ("It cost 20k$.", "It cost 20 thousand dollars."),
+        ("1.5M€, 2bn£ and 3mn$.", "1.5 million euros, 2 billion pounds and 3 million dollars."),
+        ("20$, 1,000€ and 5£.", "20 dollars, 1,000 euros and 5 pounds."),
+        ("1$, 1€ or 1£, not 11$ or 0.1$.", "1 dollar, 1 euro or 1 pound, not 11 dollars or 0.1 dollars."),
+        // The sign belongs to the number after it, or comes first as before.
+        ("5 $20", "5 $20"),
+        ("5$20", "5$20"),
+        ("$20k", "20 thousand dollars"),
+        ("$5 M&A", "$5 M and A"),
+    ])
+    func moneyWithTheSignLast(_ text: String, _ expected: String) {
+        #expect(SpeechTextShaper.shape(text) == expected)
+    }
+
+    @Test(arguments: [
         // The verb.
         ("Same with those who live in big homes.", "Same with those who liv in big homes."),
         ("people who look rich who live at the razor’s edge", "people who look rich who liv at the razor’s edge"),

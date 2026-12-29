@@ -12,11 +12,15 @@ import Foundation
 /// cut and `sentenceGap` of silence goes between sentences. Kokoro speaks at 24 kHz; the audio is converted to
 /// `settings.sampleRate`. `pitchMultiplier` does not apply to Kokoro voices. Text with no letter or number that
 /// has a sound (`String.isSpeakable`) is not given to Kokoro, which fails on it; its sentence still gets a start time.
+/// Word times come from the same durations (`spokenWords`); a call whose words cannot be lined up gets none.
 public final class KokoroRenderer: ParagraphSynthesizing {
     /// Silence between two sentences of a paragraph, in seconds.
     public static let sentenceGap = 0.25
     /// |sample| at or below this counts as silence when trimming a sentence.
     static let silenceThreshold: Float = 0.004
+    /// How long after a word's sound begins its first phoneme starts in Kokoro's durations, in seconds.
+    /// Measured on the real model: 30-80 ms, 54 ms on average.
+    static let wordDelay = 0.05
 
     private let engine: KokoroEngine
 
@@ -49,9 +53,10 @@ public final class KokoroRenderer: ParagraphSynthesizing {
 
         let speed = KokoroVoices.speed(forRate: settings.speechRate)
         var pieces: [Piece] = []
-        for item in Self.speakItems(spoken) {
+        for item in Self.speakItems(spoken, displayed: paragraph) {
             try Task.checkCancellation()
-            pieces.append(try await synthesize(item, manager: manager, voice: pack, speed: speed))
+            pieces.append(try await synthesize(item, manager: manager, voice: pack, speed: speed,
+                                               shapeText: settings.shapeText))
         }
         try Task.checkCancellation()
         let joined = Self.join(pieces, sampleRate: KokoroAneConstants.sampleRate, gap: Self.sentenceGap)
@@ -59,8 +64,11 @@ public final class KokoroRenderer: ParagraphSynthesizing {
 
         let duration = try Self.writeCache(joined.samples, sourceRate: Double(KokoroAneConstants.sampleRate),
                                            sampleRate: settings.sampleRate, to: fileURL)
-        let offsets = joined.offsets.map {
-            SentenceTiming(index: $0.index, startSeconds: min($0.startSeconds, duration))
+        let offsets = joined.offsets.map { offset in
+            SentenceTiming(index: offset.index, startSeconds: min(offset.startSeconds, duration),
+                           words: offset.words?.map {
+                WordTiming(location: $0.location, length: $0.length, startSeconds: min($0.startSeconds, duration))
+            })
         }
         return ParagraphAudio(duration: duration, sentenceOffsets: offsets, voiceIdentifier: info.identifier)
     }
@@ -75,6 +83,8 @@ public final class KokoroRenderer: ParagraphSynthesizing {
             var text: String
             /// Shorter pieces to fall back on when the whole text fails (`Sentence.chunks`).
             var chunks: [String]
+            /// The sentence as the reader shows it, which its word timings refer to; nil for the title.
+            var displayed: String?
         }
         var parts: [Part]
         var sentenceIndexes: [Int] { parts.compactMap(\.sentenceIndex) }
@@ -85,11 +95,15 @@ public final class KokoroRenderer: ParagraphSynthesizing {
     /// Most words spoken in one call made of several sentences.
     static let maxGroupWords = 40
 
-    static func speakItems(_ paragraph: CleanedParagraph) -> [SpeakItem] {
+    /// `displayed` is the paragraph before it was shaped, with the same sentences in the same order; nil when it
+    /// was not shaped.
+    static func speakItems(_ paragraph: CleanedParagraph, displayed: CleanedParagraph? = nil) -> [SpeakItem] {
         guard !paragraph.sentences.isEmpty else {
             return [SpeakItem(parts: [.init(sentenceIndex: nil, text: paragraph.text, chunks: [])])]
         }
-        let parts = paragraph.sentences.map { SpeakItem.Part(sentenceIndex: $0.index, text: $0.text, chunks: $0.chunks) }
+        let parts = zip(paragraph.sentences, (displayed ?? paragraph).sentences).map {
+            SpeakItem.Part(sentenceIndex: $0.index, text: $0.text, chunks: $0.chunks, displayed: $1.text)
+        }
         return groups(wordCounts: parts.map { wordCount($0.text) }).map { SpeakItem(parts: Array(parts[$0])) }
     }
 
@@ -131,15 +145,13 @@ public final class KokoroRenderer: ParagraphSynthesizing {
         return groups
     }
 
-    /// The trimmed samples of one item. Several sentences are spoken in one call and split at their pauses;
-    /// if that call fails, each sentence is spoken on its own. Sentences with nothing speakable are left out
-    /// of the call.
+    /// The trimmed samples of one item, with its sentence and word times. Several sentences are spoken in one call
+    /// and split at their pauses; if that call fails, each sentence is spoken on its own. Sentences with nothing
+    /// speakable are left out of the call.
     private func synthesize(_ item: SpeakItem, manager: KokoroAneManager, voice: String,
-                            speed: Float) async throws -> Piece {
+                            speed: Float, shapeText: Bool) async throws -> Piece {
         guard item.parts.count > 1 else {
-            let part = item.parts[0]
-            let samples = try await synthesize(part, manager: manager, voice: voice, speed: speed)
-            return Piece(sentences: part.sentenceIndex.map { [$0] } ?? [], starts: [0], samples: samples)
+            return try await synthesize(item.parts[0], manager: manager, voice: voice, speed: speed, shapeText: shapeText)
         }
         let allTexts = item.parts.map { Self.prepareText($0.text) }
         let texts = allTexts.filter(\.isSpeakable)
@@ -166,30 +178,38 @@ public final class KokoroRenderer: ParagraphSynthesizing {
                 starts[k] = min(max(starts[k], starts[k - 1] + 1), max(0, samples.count - 1))
             }
             starts = Self.startsForAll(starts, speakable: allTexts.map(\.isSpeakable), end: samples.count)
-            return Piece(sentences: item.sentenceIndexes, starts: starts, samples: samples)
+            let words = await wordTimings(item.parts, result: result, trimmed: range, manager: manager,
+                                          shapeText: shapeText)
+            return Piece(sentences: item.sentenceIndexes, starts: starts, samples: samples, words: words)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             var pieces: [Piece] = []
             for part in item.parts {
                 try Task.checkCancellation()
-                let samples = try await synthesize(part, manager: manager, voice: voice, speed: speed)
-                pieces.append(Piece(sentences: part.sentenceIndex.map { [$0] } ?? [], starts: [0], samples: samples))
+                pieces.append(try await synthesize(part, manager: manager, voice: voice, speed: speed,
+                                                   shapeText: shapeText))
             }
             let joined = Self.join(pieces, sampleRate: KokoroAneConstants.sampleRate, gap: Self.sentenceGap)
             let starts = joined.offsets.map { Int(($0.startSeconds * Double(KokoroAneConstants.sampleRate)).rounded()) }
-            return Piece(sentences: joined.offsets.map(\.index), starts: starts, samples: joined.samples)
+            return Piece(sentences: joined.offsets.map(\.index), starts: starts, samples: joined.samples,
+                         words: joined.offsets.map(\.words))
         }
     }
 
     /// One sentence's trimmed samples, none when it has nothing speakable. A sentence Kokoro rejects is retried
-    /// chunk by chunk.
+    /// chunk by chunk, without word times.
     private func synthesize(_ item: SpeakItem.Part, manager: KokoroAneManager, voice: String,
-                            speed: Float) async throws -> [Float] {
+                            speed: Float, shapeText: Bool) async throws -> Piece {
         let text = Self.prepareText(item.text)
-        guard text.isSpeakable else { return [] }
+        guard text.isSpeakable else { return Piece(sentenceIndex: item.sentenceIndex, samples: []) }
         do {
-            return try await speak(text, manager: manager, voice: voice, speed: speed)
+            let result = try await manager.synthesizeDetailed(text: text, voice: voice, speed: speed)
+            guard let range = Self.trimRange(result.samples, sampleRate: result.sampleRate) else {
+                return Piece(sentenceIndex: item.sentenceIndex, samples: [])
+            }
+            let words = await wordTimings([item], result: result, trimmed: range, manager: manager, shapeText: shapeText)
+            return Piece(sentenceIndex: item.sentenceIndex, samples: Array(result.samples[range]), words: words)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -207,7 +227,30 @@ public final class KokoroRenderer: ParagraphSynthesizing {
                     throw RenderError.speechFailed(Self.message(error))
                 }
             }
-            return samples
+            return Piece(sentenceIndex: item.sentenceIndex, samples: samples)
+        }
+    }
+
+    /// The word times of each sentence of one call, in seconds from the start of `trimmed`. Empty when Kokoro's
+    /// durations and words do not line up.
+    private func wordTimings(_ parts: [SpeakItem.Part], result: KokoroAneSynthesisResult, trimmed: Range<Int>,
+                             manager: KokoroAneManager, shapeText: Bool) async -> [[WordTiming]] {
+        let displayed = parts.compactMap(\.displayed)
+        guard displayed.count == parts.count, let text = result.normalizedText,
+              result.acousticFrames > 0, result.samples.count % result.acousticFrames == 0,
+              let spoken = await Self.spokenWords(
+                inputIds: result.inputIds, durations: result.predictedDurations, phonemes: result.phonemes,
+                normalizedText: text, samplesPerFrame: result.samples.count / result.acousticFrames,
+                trimmed: trimmed, sampleRate: result.sampleRate,
+                groupCount: { word in
+                    // A failed lookup counts as no group, so the total does not match and no time is saved.
+                    ((try? await manager.englishPhonemes(for: word)) ?? "").split(whereSeparator: \.isWhitespace)
+                        .count { $0.contains(where: \.isLetter) }
+                }) else { return [] }
+        return WordAligner.align(sentences: displayed, spoken: spoken) { token in
+            let text = Self.prepareText(shapeText ? SpeechTextShaper.shape(token) : token)
+            return NemoTextNormalizer.normalize(text, language: .english).split(whereSeparator: \.isWhitespace)
+                .map(String.init)
         }
     }
 
@@ -318,26 +361,30 @@ public final class KokoroRenderer: ParagraphSynthesizing {
 
     // MARK: - Pure helpers (unit-tested)
 
-    /// The audio of one Kokoro call: its sentences and where each starts in `samples`, in samples.
+    /// The audio of one Kokoro call: its sentences and where each starts in `samples`, in samples. `words` has each
+    /// sentence's word times, in seconds from the start of `samples`; nil, or no entry, when they are not known.
     struct Piece: Sendable, Hashable {
         var sentences: [Int]
         var starts: [Int]
         var samples: [Float]
+        var words: [[WordTiming]?]
 
-        init(sentences: [Int], starts: [Int], samples: [Float]) {
+        init(sentences: [Int], starts: [Int], samples: [Float], words: [[WordTiming]?] = []) {
             self.sentences = sentences
             self.starts = starts
             self.samples = samples
+            self.words = words
         }
 
         /// One sentence (or the title, with no index) starting at the beginning.
-        init(sentenceIndex: Int?, samples: [Float]) {
-            self.init(sentences: sentenceIndex.map { [$0] } ?? [], starts: [0], samples: samples)
+        init(sentenceIndex: Int?, samples: [Float], words: [[WordTiming]?] = []) {
+            self.init(sentences: sentenceIndex.map { [$0] } ?? [], starts: [0], samples: samples, words: words)
         }
     }
 
     /// Joins pieces with `gap` seconds of silence between non-empty ones. Each sentence gets a start time where
-    /// its audio begins (a sentence of an empty piece starts where the next audio would).
+    /// its audio begins (a sentence of an empty piece starts where the next audio would). Its words move with it and
+    /// never start before it: `wordDelay` is longer than the margin kept before a sentence.
     static func join(_ pieces: [Piece], sampleRate: Int, gap: Double) -> (samples: [Float], offsets: [SentenceTiming]) {
         let gapSamples = Int((gap * Double(sampleRate)).rounded())
         var samples: [Float] = []
@@ -347,7 +394,13 @@ public final class KokoroRenderer: ParagraphSynthesizing {
             for (i, index) in piece.sentences.enumerated() {
                 let start = piece.samples.isEmpty ? 0 : min(i < piece.starts.count ? piece.starts[i] : 0,
                                                             piece.samples.count)
-                offsets.append(SentenceTiming(index: index, startSeconds: Double(samples.count + start) / Double(sampleRate)))
+                let startSeconds = Double(samples.count + start) / Double(sampleRate)
+                let shift = Double(samples.count) / Double(sampleRate)
+                let words = i < piece.words.count ? piece.words[i] : nil
+                offsets.append(SentenceTiming(index: index, startSeconds: startSeconds, words: words?.map {
+                    WordTiming(location: $0.location, length: $0.length,
+                               startSeconds: max(startSeconds, shift + $0.startSeconds))
+                }))
             }
             samples += piece.samples
         }
@@ -460,6 +513,52 @@ public final class KokoroRenderer: ParagraphSynthesizing {
             frames.append(sum)
         }
         return frames
+    }
+
+    /// The words of one Kokoro call and when each starts, in seconds from the start of `trimmed`, the part of its
+    /// samples that is kept. `durations` has the frames of each of `inputIds`: 0 begins and ends a pass, 16 is the
+    /// space, and what lies between them is one group of `phonemes`. Most words are one group; for one that may be
+    /// several ("US", "state-of-the-art") `groupCount` tells how many. It is not asked about plain words: alone,
+    /// "ip" is spelled out, but in a sentence it is not. Nil when the ids, `phonemes` and words do not line up.
+    static func spokenWords(inputIds: [Int32], durations: [Int32], phonemes: String, normalizedText: String,
+                            samplesPerFrame: Int, trimmed: Range<Int>, sampleRate: Int,
+                            groupCount: (String) async -> Int) async -> [WordAligner.SpokenWord]? {
+        guard inputIds.count == durations.count else { return nil }
+        var groupFrames: [Int] = []
+        var frame = 0, inGroup = false
+        for (id, duration) in zip(inputIds, durations) {
+            let isSound = id != 0 && id != 16
+            if isSound, !inGroup { groupFrames.append(frame) }
+            inGroup = isSound
+            frame += Int(duration)
+        }
+        let groups = phonemes.split(whereSeparator: \.isWhitespace)
+        guard groups.count == groupFrames.count else { return nil }
+        // An opening quote can be a group of its own.
+        let voiced = zip(groups, groupFrames).filter { $0.0.contains(where: \.isLetter) }.map(\.1)
+        let words = normalizedText.split(whereSeparator: \.isWhitespace).map(String.init)
+            .filter { $0.contains { $0.isLetter || $0.isNumber } }
+
+        func spoken(_ word: String, group: Int) -> WordAligner.SpokenWord {
+            let start = voiced[group] * samplesPerFrame - Int(wordDelay * Double(sampleRate)) - trimmed.lowerBound
+            return .init(text: word, startSeconds: Double(min(max(start, 0), trimmed.count)) / Double(sampleRate))
+        }
+        if words.count == voiced.count { return words.indices.map { spoken(words[$0], group: $0) } }
+        var result: [WordAligner.SpokenWord] = []
+        var group = 0
+        for word in words {
+            let count = isPlainWord(word) ? 1 : await groupCount(word)
+            guard group + count <= voiced.count else { return nil }
+            if count > 0 { result.append(spoken(word, group: group)) }
+            group += count
+        }
+        return group == voiced.count ? result : nil
+    }
+
+    /// Only letters and apostrophes inside any outer punctuation, and no initialism.
+    private static func isPlainWord(_ word: String) -> Bool {
+        let core = word.trimmingCharacters(in: .alphanumerics.inverted)
+        return core.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" } && core.filter(\.isUppercase).count <= 1
     }
 
     /// Writes mono samples as the cache CAF (16-bit PCM at `sampleRate`, converted from `sourceRate`), through
