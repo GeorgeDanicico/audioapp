@@ -52,6 +52,10 @@ public final class PlaybackEngine {
     public private(set) var isPlaying = false
     /// Seconds into the loaded file.
     public private(set) var currentTime: Double = 0
+    /// `currentTime`, but read from the player at this moment while playing.
+    public var liveTime: Double {
+        isPlaying ? clampToDuration(player.currentTime().seconds) : currentTime
+    }
     /// Duration of the loaded file in seconds; 0 when nothing is loaded.
     public private(set) var duration: Double = 0
     /// The loaded file, if any.
@@ -239,7 +243,10 @@ public final class PlaybackEngine {
 
     /// Exact seek (zero tolerance); returns false when it was interrupted by another seek or a replaced item.
     private func seekPlayer(to seconds: Double) async -> Bool {
-        let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        // Rounded up to a microsecond: `liveTime` below a word's start would highlight the word before it.
+        var microseconds = (seconds * 1_000_000).rounded(.up)
+        if microseconds / 1_000_000 < seconds { microseconds += 1 }  // the product itself can round down
+        let time = CMTime(value: CMTimeValue(microseconds), timescale: 1_000_000)
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable finished in
                 continuation.resume(returning: finished)

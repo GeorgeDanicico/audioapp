@@ -26,9 +26,10 @@ struct PlayerSpeedMenuItems: View {
     }
 }
 
-/// The player window: cover, transport, speed and sleep menus, and the chapter list.
+/// The player window: cover, transport, speed and sleep menus, and the chapter list or the chapter's text.
 struct PlayerView: View {
     @Environment(PlayerModel.self) private var player
+    @AppStorage("playerShowsText") private var showsText = false
 
     var body: some View {
         Group {
@@ -78,12 +79,17 @@ struct PlayerView: View {
                 transport
                 if let message = player.errorMessage { errorView(message) }
                 options
+                Picker("Show", selection: $showsText) {
+                    Text("Chapters").tag(false)
+                    Text("Text").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().tint(Theme.accent)
             }
             .padding(.horizontal, 28)
             .padding(.top, 24)
             .padding(.bottom, 16)
             Divider()
-            chapterList
+            if showsText { ReaderView() } else { chapterList }
         }
     }
 

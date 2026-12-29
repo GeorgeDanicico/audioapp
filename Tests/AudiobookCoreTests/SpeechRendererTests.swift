@@ -61,6 +61,141 @@ import Foundation
         #expect(offsets.map(\.startSeconds) == [0.5, 0.5, 3])
     }
 
+    /// Markers on each space-separated word of `text`, one every 0.5 s, as Apple voices report them.
+    static func marks(_ text: String) -> [W] {
+        var location = 0
+        return text.split(separator: " ").enumerated().map { i, word in
+            defer { location += word.utf16.count + 1 }
+            return W(location: location, length: word.utf16.count, seconds: Double(i) * 0.5)
+        }
+    }
+
+    @Test func mapsMarkersOfShapedTextToTheDisplayedWords() {
+        let p = Self.paragraph("She paid $20k for it. It was fine.")
+        let shaped = SpeechTextShaper.shape(p)
+        #expect(shaped.text == "She paid 20 thousand dollars for it. It was fine.")
+        let words = SpeechRenderer.wordTimings(text: shaped.text, sentences: p.sentences,
+                                               wordMarkers: Self.marks(shaped.text), shapeText: true)
+        // "$20k" owns "20 thousand dollars" and starts with "20".
+        #expect(words == [
+            [WordTiming(location: 0, length: 3, startSeconds: 0), WordTiming(location: 4, length: 4, startSeconds: 0.5),
+             WordTiming(location: 9, length: 4, startSeconds: 1), WordTiming(location: 14, length: 3, startSeconds: 2.5),
+             WordTiming(location: 18, length: 3, startSeconds: 3)],
+            [WordTiming(location: 0, length: 2, startSeconds: 3.5), WordTiming(location: 3, length: 3, startSeconds: 4),
+             WordTiming(location: 7, length: 5, startSeconds: 4.5)],
+        ])
+    }
+
+    @Test func takesOneMarkerForEachSpaceSeparatedWord() {
+        let p = Self.paragraph("ins-and-outs and the in-the-know crowd")
+        // As Eloquence reports them: one marker for each part of a compound, here one every 0.5 s.
+        let parts = [(0, 3), (4, 3), (8, 4), (13, 3), (17, 3), (21, 2), (24, 3), (28, 4), (33, 5)]
+        let marks = parts.enumerated().map { W(location: $1.0, length: $1.1, seconds: Double($0) * 0.5) }
+        let words = SpeechRenderer.wordTimings(text: p.text, sentences: p.sentences, wordMarkers: marks,
+                                               shapeText: true)
+        #expect(words == [[WordTiming(location: 0, length: 12, startSeconds: 0),
+                           WordTiming(location: 13, length: 3, startSeconds: 1.5),
+                           WordTiming(location: 17, length: 3, startSeconds: 2),
+                           WordTiming(location: 21, length: 11, startSeconds: 2.5),
+                           WordTiming(location: 33, length: 5, startSeconds: 4)]])
+    }
+
+    @Test func ignoresMarkersOutsideTheText() {
+        let p = Self.paragraph("One two.")
+        let outside = [W(location: NSNotFound, length: 3, seconds: 0), W(location: 4, length: 5, seconds: 0),
+                       W(location: -1, length: 2, seconds: 0), W(location: 0, length: 0, seconds: 0)]
+        #expect(SpeechRenderer.wordTimings(text: p.text, sentences: p.sentences, wordMarkers: outside,
+                                           shapeText: true) == nil)
+        #expect(SpeechRenderer.wordTimings(text: p.text, sentences: p.sentences, wordMarkers: [],
+                                           shapeText: true) == nil)
+        let words = SpeechRenderer.wordTimings(text: p.text, sentences: p.sentences,
+                                               wordMarkers: outside + [W(location: 4, length: 4, seconds: 1)],
+                                               shapeText: true)
+        #expect(words == [[WordTiming(location: 4, length: 4, startSeconds: 1)]])
+    }
+
+    @Test func dropsMarkersThatCameAfterTheirChunk() {
+        typealias A = SpeechRenderer.ArrivedMark
+        /// Two chunks of 100 frames, with two words each; `chunkStarts` says when each marker arrived.
+        func seconds(_ chunkStarts: [Int]) -> [Double] {
+            let marks = zip(chunkStarts, [(0, 0), (4, 50), (9, 0), (15, 60)])
+                .map { A(location: $1.0, length: 3, frame: $1.1, chunkStart: $0) }
+            return SpeechRenderer.wordMarks(marks, frames: 200, sampleRate: 10).map(\.seconds)
+        }
+        #expect(seconds([0, 0, 100, 100]) == [0, 5, 10, 16])
+        #expect(seconds([0, 100, 100, 100]) == []) // one came with the second chunk
+        #expect(seconds([100, 100, 100, 100]) == [])
+        #expect(seconds([0, 0, 100, 200]) == [0, 5, 10]) // one came after all the audio
+        #expect(seconds([200, 200, 200, 200]) == [])
+        #expect(SpeechRenderer.wordMarks([], frames: 200, sampleRate: 10).isEmpty)
+        // On time, but past the end, as a premium voice reports now and then.
+        #expect(SpeechRenderer.wordMarks([A(location: 0, length: 3, frame: 205, chunkStart: 0)], frames: 200,
+                                         sampleRate: 10).map(\.seconds) == [20.5])
+    }
+
+    /// The markers of a Siri voice on an idle machine: the text ranges repeat and go back, the times do not.
+    @Test func keepsMarkersWhoseTextRangesGoBack() throws {
+        let p = Self.paragraph("It was built in 1984. The family lived there for many years.")
+        let raw = [(0, 2, 0), (3, 3, 10560), (7, 5, 18240), (13, 2, 32640), (16, 2, 38400), (13, 8, 54720),
+                   (22, 3, 100_800), (26, 6, 109_440), (33, 5, 127_680)]
+        let marks = SpeechRenderer.wordMarks(raw.map { .init(location: $0.0, length: $0.1, frame: $0.2, chunkStart: 0) },
+                                             frames: 264_733, sampleRate: 48000)
+        #expect(marks.map(\.seconds) == raw.map { Double($0.2) / 48000 })
+        let offsets = SpeechRenderer.sentenceOffsets(text: p.text, sentences: p.sentences, wordMarkers: marks,
+                                                     duration: 5.52)
+        #expect(offsets.map(\.startSeconds) == [0, 2.1])
+        let words = try #require(SpeechRenderer.wordTimings(text: p.text, sentences: p.sentences, wordMarkers: marks,
+                                                            shapeText: true))
+        #expect(words.map { $0.map(\.location) } == [[0, 3, 7, 13, 16], [0, 4, 11]])
+        #expect(words.map { $0.map(\.startSeconds) } == [[0, 0.22, 0.38, 0.68, 0.8], [2.1, 2.28, 2.66]])
+    }
+
+    @Test func timesOnlyTheFirstWordOfAMarkedPhrase() {
+        let p = Self.paragraph("Mary saw the dog. The cat saw the bird.")
+        // Two phrases: "Mary saw the dog." and, after "The cat", "saw the bird."
+        let marks = [W(location: 0, length: 17, seconds: 0), W(location: 18, length: 3, seconds: 1),
+                     W(location: 22, length: 3, seconds: 1.5), W(location: 26, length: 13, seconds: 2)]
+        let words = SpeechRenderer.wordTimings(text: p.text, sentences: p.sentences, wordMarkers: marks,
+                                               shapeText: true)
+        // The second "The" and "saw" are not taken for the ones inside the first phrase.
+        #expect(words == [[WordTiming(location: 0, length: 4, startSeconds: 0)],
+                          [WordTiming(location: 0, length: 3, startSeconds: 1),
+                           WordTiming(location: 4, length: 3, startSeconds: 1.5),
+                           WordTiming(location: 8, length: 3, startSeconds: 2)]])
+    }
+
+    @Test func noticesLostMarkers() {
+        func lacks(_ text: String, _ marks: [W]) -> Bool {
+            SpeechRenderer.lacksLastMarker(text: text, wordMarkers: marks)
+        }
+        let text = "One two. Three four."
+        #expect(!lacks(text, Self.marks(text)))
+        #expect(lacks(text, Self.marks(text).dropLast()))
+        #expect(lacks(text, []))
+        #expect(lacks(text, [W(location: NSNotFound, length: 3, seconds: 0)]))
+        // Punctuation is not always marked, and is not needed; a marker may start inside the last word.
+        #expect(!lacks("The end \u{2014}", [W(location: 4, length: 3, seconds: 1)]))
+        #expect(!lacks("Born (there).", [W(location: 6, length: 5, seconds: 1)]))
+        #expect(!lacks("***", []))
+        // One marker for a phrase that ends with the last word.
+        let phrase = "Mary walked to the station."
+        #expect(!lacks(phrase, [W(location: 0, length: 27, seconds: 0)]))
+        #expect(lacks(phrase, [W(location: 0, length: 18, seconds: 0)]))
+        #expect(lacks(phrase, [W(location: NSNotFound, length: NSNotFound, seconds: 0)]))
+    }
+
+    @Test func trimmingShiftsAndClampsWords() {
+        func word(_ seconds: Double) -> WordTiming { WordTiming(location: 0, length: 1, startSeconds: seconds) }
+        let timings = [SentenceTiming(index: 0, startSeconds: 0.3, words: [word(0.1), word(1), word(9)]),
+                       SentenceTiming(index: 1, startSeconds: 2, words: [word(1.5)]),
+                       SentenceTiming(index: 2, startSeconds: 2.5)]
+        #expect(SpeechRenderer.shifted(timings, by: 0.5, duration: 3) == [
+            SentenceTiming(index: 0, startSeconds: 0, words: [word(0), word(0.5), word(3)]),
+            SentenceTiming(index: 1, startSeconds: 1.5, words: [word(1.5)]),
+            SentenceTiming(index: 2, startSeconds: 2),
+        ])
+    }
+
     @Test func noSentencesGiveNoOffsets() {
         #expect(SpeechRenderer.sentenceOffsets(text: "Chapter One", sentences: [],
                                                wordMarkers: [W(location: 0, seconds: 0)], duration: 1).isEmpty)
@@ -100,6 +235,23 @@ struct SpeechRendererTests {
         #expect(audio.sentenceOffsets.allSatisfy { $0.startSeconds <= audio.duration })
     }
 
+    /// The words of each sentence read back as `expected`, in order and within the sentence's time.
+    static func checkWords(_ audio: ParagraphAudio, _ paragraph: CleanedParagraph, _ expected: [[String]]) {
+        let shown = zip(audio.sentenceOffsets, paragraph.sentences).map { timing, sentence in
+            (timing.words ?? []).map {
+                (sentence.text as NSString).substring(with: NSRange(location: $0.location, length: $0.length))
+            }
+        }
+        #expect(shown == expected)
+        let times = audio.sentenceOffsets.flatMap { $0.words ?? [] }.map(\.startSeconds)
+        #expect(times == times.sorted())
+        #expect(Set(times).count > 1)
+        #expect(times.allSatisfy { $0 <= audio.duration })
+        #expect(audio.sentenceOffsets.allSatisfy { timing in
+            (timing.words ?? []).allSatisfy { $0.startSeconds >= timing.startSeconds }
+        })
+    }
+
     @Test func rendersParagraphToCachedCAF() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let renderer = SpeechRenderer()
@@ -129,6 +281,30 @@ struct SpeechRendererTests {
         // No temp files left beside it.
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(names == ["p0000.caf"])
+
+        Self.checkWords(audio, paragraph,
+                        paragraph.sentences.map { $0.text.split(separator: " ").map(String.init) })
+        // A token that is spoken as several words ("20 thousand dollars") stays one displayed word.
+        let money = Self.paragraph("She paid $20k for it. Then she left.")
+        let paid = try await renderer.render(money, settings: RenderSettings(shapeText: true),
+                                             to: folder.appendingPathComponent("money.caf"))
+        Self.checkWords(paid, money, [["She", "paid", "$20k", "for", "it."], ["Then", "she", "left."]])
+    }
+
+    /// Fills the thread pool that carries the markers, so that the first attempt gets the audio without them.
+    @Test func keepsWordTimesWhenTheMachineIsBusy() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let renderer = SpeechRenderer()
+        let paragraph = Self.paragraph()
+        for _ in 0..<ProcessInfo.processInfo.activeProcessorCount {
+            Task.detached(priority: .medium) { usleep(1_500_000) }
+        }
+        let busy = try await renderer.render(paragraph, settings: RenderSettings(),
+                                             to: folder.appendingPathComponent("busy.caf"))
+        Self.checkWords(busy, paragraph,
+                        paragraph.sentences.map { $0.text.split(separator: " ").map(String.init) })
+        #expect(abs(try Self.inspect(folder.appendingPathComponent("busy.caf")).seconds - busy.duration) <= 0.05)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["busy.caf"])
     }
 
     @Test func rendersTitleOnlyParagraph() async throws {

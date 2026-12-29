@@ -1,14 +1,17 @@
 import AVFAudio
 import Foundation
 
-/// Speaks paragraphs with `AVSpeechSynthesizer.write` into cached CAF files and times each sentence.
+/// Speaks paragraphs with `AVSpeechSynthesizer.write` into cached CAF files and times each sentence and, from the
+/// voice's word markers, each displayed word.
 /// One instance owns one long-lived synthesizer; calls are serialized (one paragraph at a time).
 ///
 /// Ported from the Phase 0 speech spike (`Spikes/SpeechSpike/RESULTS.md`). The traps it handles:
 /// - a zero-length buffer ends an internal chunk, not the utterance; completion is the delegate's `didFinish`;
 /// - marker `byteSampleOffset` is in bytes and restarts at 0 after every zero-length buffer;
 /// - buffers arrive in the voice's own format (Eloquence: 16 kHz) and are converted to `settings.sampleRate`;
-/// - a stopped utterance may still deliver buffers; they go to its own collector and are dropped.
+/// - a stopped utterance may still deliver buffers; they go to its own collector and are dropped;
+/// - markers travel through Swift's shared medium-priority thread pool and buffers do not. When other work fills
+///   the pool, markers arrive after the audio they belong to, and those not there by `didFinish` never arrive.
 @MainActor
 public final class SpeechRenderer: ParagraphSynthesizing {
     private let synthesizer = AVSpeechSynthesizer()
@@ -67,18 +70,73 @@ public final class SpeechRenderer: ParagraphSynthesizing {
 
         let fm = FileManager.default
         let folder = fileURL.deletingLastPathComponent()
-        let tempURL = folder.appendingPathComponent(
+        var tempURL = folder.appendingPathComponent(
             ".\(fileURL.deletingPathExtension().lastPathComponent).\(UUID().uuidString).tmp.caf")
+        var placed = false
+        defer { if !placed { try? fm.removeItem(at: tempURL) } }
+        var result = try await speak(text, voice: voice, settings: settings, outputFormat: outputFormat, to: tempURL)
+        // Markers were lost: speak again once the pool has a free thread. The audio is already good, so a failure here
+        // is not an error; what is still missing is estimated or left out below. The better attempt is kept whole,
+        // audio and markers, as some voices speak a little longer or shorter each time.
+        for attempt in 0..<Self.markerRetries where Self.lacksLastMarker(text: text, wordMarkers: result.wordMarkers) {
+            await Self.waitForMarkerPool()
+            try Task.checkCancellation()
+            var retryURL = tempURL.deletingPathExtension().appendingPathExtension("\(attempt).caf")
+            defer { try? fm.removeItem(at: retryURL) }
+            let again = try? await speak(text, voice: voice, settings: settings, outputFormat: outputFormat, to: retryURL)
+            try Task.checkCancellation()
+            guard let again else { break }
+            if again.wordMarkers.count > result.wordMarkers.count {
+                result = again
+                swap(&tempURL, &retryURL)
+            }
+        }
+
+        var duration = Double(result.framesWritten) / settings.sampleRate
+        var offsets = Self.sentenceOffsets(text: text, sentences: spoken.sentences,
+                                           wordMarkers: result.wordMarkers, duration: duration)
+        // Words are located in the displayed sentences, which match the spoken ones one for one.
+        if let words = Self.wordTimings(text: text, sentences: paragraph.sentences,
+                                        wordMarkers: result.wordMarkers, shapeText: settings.shapeText) {
+            for i in offsets.indices { offsets[i].words = words[i] }
+        }
+        var leadingSeconds = 0.0
+        do {
+            if settings.trimSilence, let trim = try SilenceTrimmer.trim(fileAt: tempURL) {
+                duration = trim.duration
+                leadingSeconds = trim.leadingSeconds
+            }
+        } catch let error as RenderError {
+            throw error
+        } catch {
+            throw RenderError.encodingFailed(error.localizedDescription)
+        }
+        offsets = Self.shifted(offsets, by: leadingSeconds, duration: duration)
+        do {
+            if fm.fileExists(atPath: fileURL.path) {
+                _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)
+            } else {
+                try fm.moveItem(at: tempURL, to: fileURL)
+            }
+            placed = true
+        } catch {
+            throw RenderError.encodingFailed(error.localizedDescription)
+        }
+        return ParagraphAudio(duration: duration, sentenceOffsets: offsets, voiceIdentifier: info.identifier)
+    }
+
+    /// Speaks `text` once into a new file at `fileURL`.
+    private func speak(_ text: String, voice: AVSpeechSynthesisVoice, settings: RenderSettings,
+                       outputFormat: AVAudioFormat, to fileURL: URL) async throws -> UtteranceCollector.Result {
         let file: AVAudioFile
         do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            file = try AVAudioFile(forWriting: tempURL, settings: Self.cacheFileSettings(sampleRate: settings.sampleRate),
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            file = try AVAudioFile(forWriting: fileURL, settings: Self.cacheFileSettings(sampleRate: settings.sampleRate),
                                    commonFormat: .pcmFormatFloat32, interleaved: false)
         } catch {
             throw RenderError.encodingFailed(error.localizedDescription)
         }
-        var placed = false
-        defer { if !placed { try? fm.removeItem(at: tempURL) } }
 
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
@@ -120,34 +178,7 @@ public final class SpeechRenderer: ParagraphSynthesizing {
         }
         if let error = result.error { throw RenderError.encodingFailed(error.localizedDescription) }
         guard result.framesWritten > 0 else { throw RenderError.speechFailed("The voice produced no audio.") }
-
-        var duration = Double(result.framesWritten) / settings.sampleRate
-        var offsets = Self.sentenceOffsets(text: text, sentences: spoken.sentences,
-                                           wordMarkers: result.wordMarkers, duration: duration)
-        do {
-            if settings.trimSilence, let trim = try SilenceTrimmer.trim(fileAt: tempURL) {
-                duration = trim.duration
-                offsets = offsets.map {
-                    SentenceTiming(index: $0.index,
-                                   startSeconds: min(max($0.startSeconds - trim.leadingSeconds, 0), duration))
-                }
-            }
-        } catch let error as RenderError {
-            throw error
-        } catch {
-            throw RenderError.encodingFailed(error.localizedDescription)
-        }
-        do {
-            if fm.fileExists(atPath: fileURL.path) {
-                _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)
-            } else {
-                try fm.moveItem(at: tempURL, to: fileURL)
-            }
-            placed = true
-        } catch {
-            throw RenderError.encodingFailed(error.localizedDescription)
-        }
-        return ParagraphAudio(duration: duration, sentenceOffsets: offsets, voiceIdentifier: info.identifier)
+        return result
     }
 
     /// CAF file format: linear PCM, 16-bit signed integer, mono, little-endian, interleaved.
@@ -163,11 +194,60 @@ public final class SpeechRenderer: ParagraphSynthesizing {
         ]
     }
 
+    // MARK: - Word markers
+
+    /// How often a paragraph is spoken again, at most, for lost markers. While the pool stays busy, about half of the
+    /// attempts lose some again.
+    private nonisolated static let markerRetries = 10
+
+    /// Returns when the thread pool that carries the markers has run the work queued before this call (or when the
+    /// task is cancelled). Awaiting the detached task itself would raise its priority and move it to another pool.
+    private nonisolated static func waitForMarkerPool() async {
+        let turn = AsyncStream<Void> { continuation in
+            Task.detached(priority: .medium) { continuation.finish() }
+        }
+        for await _ in turn {}
+    }
+
+    /// True when no marker reaches into the last word of `text` that has a letter or digit. Markers are lost from some
+    /// point to the end, and English voices usually mark that word, alone or in a phrase, so this means that some were lost.
+    /// Eloquence voices send no marker for a last word in a non-Latin script with no punctuation after it.
+    nonisolated static func lacksLastMarker(text: String, wordMarkers: [WordMark]) -> Bool {
+        guard let last = text.split(whereSeparator: \.isWhitespace)
+            .last(where: { $0.contains { $0.isLetter || $0.isNumber } }) else { return false }
+        let start = last.startIndex.utf16Offset(in: text), end = text.utf16.count
+        return !wordMarkers.contains { (0..<end).contains($0.location) && $0.length > start - $0.location }
+    }
+
+    /// A `.word` marker as it arrived.
+    struct ArrivedMark: Sendable, Hashable {
+        var location: Int
+        var length: Int
+        /// Frames from the start of the marker's internal chunk.
+        var frame: Int
+        /// Frames received before the chunk that was arriving with the marker: its own chunk, unless it is late.
+        var chunkStart: Int
+    }
+
+    /// The markers, in order of arrival, in seconds from the start of the audio, which is `frames` long. The time of
+    /// one that came after its own chunk is unknown. Those that came after all the audio are left out; when the times
+    /// go back, a late one is among the others, and none is kept. The text ranges say nothing here: some voices
+    /// repeat them or go back.
+    nonisolated static func wordMarks(_ arrived: [ArrivedMark], frames: Int, sampleRate: Double) -> [WordMark] {
+        let marks = arrived.filter { $0.chunkStart < frames }
+        let starts = marks.map { $0.chunkStart + $0.frame }
+        if zip(starts, starts.dropFirst()).contains(where: >) { return [] }
+        return zip(marks, starts).map { mark, start in
+            WordMark(location: mark.location, length: mark.length, seconds: Double(start) / sampleRate)
+        }
+    }
+
     // MARK: - Sentence timing
 
-    /// Where a `.word` marker's text starts (UTF-16 offset in the paragraph text) and when it is spoken.
+    /// The text a `.word` marker covers (UTF-16 range in the paragraph text) and when it is spoken.
     struct WordMark: Sendable, Hashable {
         var location: Int
+        var length = 0
         var seconds: Double
     }
 
@@ -202,6 +282,53 @@ public final class SpeechRenderer: ParagraphSynthesizing {
             result.append(SentenceTiming(index: sentence.index, startSeconds: clamped))
         }
         return result
+    }
+
+    /// The word times of each of `sentences` (the displayed ones) from the markers of the spoken `text`, before
+    /// any trimming. A marker outside the text is ignored; nil when no marker is left. Some voices mark each part
+    /// of "in-the-know" or "R&D": only the first marker of a space-separated word counts, for the whole word, so
+    /// that a part is not taken for a word elsewhere in the text. Others mark a phrase at once: its first word gets
+    /// the time, and the rest get none.
+    nonisolated static func wordTimings(text: String, sentences: [Sentence], wordMarkers: [WordMark],
+                                        shapeText: Bool) -> [[WordTiming]]? {
+        let end = text.utf16.count
+        let tokens = text.split(whereSeparator: \.isWhitespace)
+        let starts = tokens.map { $0.startIndex.utf16Offset(in: text) }
+        var times = [Double?](repeating: nil, count: tokens.count)
+        var next = 0 // the first word that a marker can still time: they are taken in text order
+        for mark in wordMarkers where mark.location >= 0 && mark.length > 0 && mark.location <= end - mark.length {
+            guard let i = starts.lastIndex(where: { $0 <= mark.location }), i >= next else { continue }
+            times[i] = mark.seconds
+            next = i + 1
+        }
+        guard next > 0 else { return nil }
+        // Words without a marker are aligned too, or a "the" with one could be paired with another "the". So the
+        // aligner gets the number of each spoken word as its time.
+        let spoken = tokens.enumerated().map { WordAligner.SpokenWord(text: String($1), startSeconds: Double($0)) }
+        let aligned = WordAligner.align(sentences: sentences.map(\.text), spoken: spoken) { token in
+            (shapeText ? SpeechTextShaper.shape(token) : token).split(whereSeparator: \.isWhitespace).map(String.init)
+        }
+        return aligned.map { words in
+            words.compactMap { word in
+                guard let time = times[Int(word.startSeconds)] else { return nil }
+                return WordTiming(location: word.location, length: word.length, startSeconds: time)
+            }
+        }
+    }
+
+    /// The timings after `leadingSeconds` of silence were cut from the start: sentences stay within
+    /// `0...duration`, and a word never starts before its own sentence.
+    nonisolated static func shifted(_ timings: [SentenceTiming], by leadingSeconds: Double,
+                                    duration: Double) -> [SentenceTiming] {
+        timings.map { timing in
+            let start = min(max(timing.startSeconds - leadingSeconds, 0), duration)
+            let words = timing.words?.map { word in
+                var word = word
+                word.startSeconds = min(max(word.startSeconds - leadingSeconds, start), duration)
+                return word
+            }
+            return SentenceTiming(index: timing.index, startSeconds: start, words: words)
+        }
     }
 
     /// UTF-16 start of each sentence in `text`, non-decreasing.
@@ -263,7 +390,7 @@ private final class UtteranceCollector: @unchecked Sendable {
     /// Source frames received before the latest zero-length buffer (start of the current internal chunk).
     private var chunkBaseFrames: AVAudioFramePosition = 0
     private var framesWritten: AVAudioFramePosition = 0
-    private var wordMarkers: [SpeechRenderer.WordMark] = []
+    private var wordMarkers: [SpeechRenderer.ArrivedMark] = []
     private var error: Error?
 
     init(file: AVAudioFile, outputFormat: AVAudioFormat) {
@@ -298,7 +425,9 @@ private final class UtteranceCollector: @unchecked Sendable {
     func close() -> Result {
         lock.lock(); defer { lock.unlock() }
         file.close()
-        return Result(outcome: outcome ?? .cancelled, framesWritten: framesWritten, wordMarkers: wordMarkers, error: error)
+        let marks = SpeechRenderer.wordMarks(wordMarkers, frames: Int(sourceFrames),
+                                             sampleRate: sourceFormat?.sampleRate ?? outputFormat.sampleRate)
+        return Result(outcome: outcome ?? .cancelled, framesWritten: framesWritten, wordMarkers: marks, error: error)
     }
 
     func handle(buffer: AVAudioBuffer) {
@@ -323,11 +452,11 @@ private final class UtteranceCollector: @unchecked Sendable {
     func handle(markers: [AVSpeechSynthesisMarker]) {
         lock.lock(); defer { lock.unlock() }
         guard outcome == nil else { return }
-        let rate = sourceFormat?.sampleRate ?? outputFormat.sampleRate
         let bytesPerFrame = Int(sourceFormat?.streamDescription.pointee.mBytesPerFrame ?? 4)
         for marker in markers where marker.mark == .word {
-            let frame = Int(chunkBaseFrames) + marker.byteSampleOffset / max(bytesPerFrame, 1)
-            wordMarkers.append(.init(location: marker.textRange.location, seconds: Double(frame) / rate))
+            wordMarkers.append(.init(location: marker.textRange.location, length: marker.textRange.length,
+                                     frame: marker.byteSampleOffset / max(bytesPerFrame, 1),
+                                     chunkStart: Int(chunkBaseFrames)))
         }
     }
 

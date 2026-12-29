@@ -90,9 +90,24 @@ public struct SentenceTiming: Codable, Sendable, Hashable {
     /// Chapter-wide `Sentence.index`.
     public var index: Int
     public var startSeconds: Double
+    /// When its words start, in order. nil when none are known, as in files saved before words were timed.
+    public var words: [WordTiming]?
 
-    public init(index: Int, startSeconds: Double) {
-        self.index = index; self.startSeconds = startSeconds
+    public init(index: Int, startSeconds: Double, words: [WordTiming]? = nil) {
+        self.index = index; self.startSeconds = startSeconds; self.words = words
+    }
+}
+
+/// When a displayed word, or a run of words that cannot be told apart in the audio, starts.
+public struct WordTiming: Codable, Sendable, Hashable {
+    /// UTF-16 range in the displayed `Sentence.text`.
+    public var location: Int
+    public var length: Int
+    /// In seconds, relative to the same origin as the `SentenceTiming` it belongs to.
+    public var startSeconds: Double
+
+    public init(location: Int, length: Int, startSeconds: Double) {
+        self.location = location; self.length = length; self.startSeconds = startSeconds
     }
 }
 
@@ -231,17 +246,20 @@ public struct RenderEvent: Sendable, Hashable {
     }
 }
 
-/// Sentence start times for a finished chapter file, saved as `Books/<id>/timings/<chapterID>.json`.
+/// Sentence and word start times for a finished chapter file, saved as `Books/<id>/timings/<chapterID>.json`.
 public struct ChapterTimings: Codable, Sendable, Hashable {
     public var chapterID: UUID
     public var voiceIdentifier: String
     public var duration: Double
     /// Chapter-wide sentence indexes with start times in the chapter file, monotonic.
     public var sentences: [SentenceTiming]
+    /// `TextCleaner.version` of the text the word ranges point into. nil in files saved before words were timed.
+    public var cleanerVersion: Int?
 
-    public init(chapterID: UUID, voiceIdentifier: String, duration: Double, sentences: [SentenceTiming]) {
+    public init(chapterID: UUID, voiceIdentifier: String, duration: Double, sentences: [SentenceTiming],
+                cleanerVersion: Int? = nil) {
         self.chapterID = chapterID; self.voiceIdentifier = voiceIdentifier
-        self.duration = duration; self.sentences = sentences
+        self.duration = duration; self.sentences = sentences; self.cleanerVersion = cleanerVersion
     }
 }
 

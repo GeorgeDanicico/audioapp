@@ -119,4 +119,77 @@ struct PositionMapperTests {
         try Data("not json".utf8).write(to: file)
         #expect(PositionMapper.loadTimings(booksDirectory: books, bookID: book, chapterID: chapter) == nil)
     }
+
+    /// Sentence 10 at 1 s with words at 1.5 and 2.5 s; sentence 11 at 4 s without words; sentence 12 at 6 s
+    /// with an empty word list.
+    func wordTimings(cleanerVersion: Int? = TextCleaner.version) -> ChapterTimings {
+        ChapterTimings(chapterID: chapter, voiceIdentifier: "A", duration: 10, sentences: [
+            SentenceTiming(index: 10, startSeconds: 1, words: [WordTiming(location: 0, length: 3, startSeconds: 1.5),
+                                                               WordTiming(location: 4, length: 5, startSeconds: 2.5)]),
+            SentenceTiming(index: 11, startSeconds: 4),
+            SentenceTiming(index: 12, startSeconds: 6, words: []),
+        ], cleanerVersion: cleanerVersion)
+    }
+
+    @Test("highlight(at:) table", arguments: [
+        (-1.0, nil, nil),                        // negative
+        (0.99, nil, nil),                        // before the first sentence
+        (1.0, 10, nil),                          // before the sentence's first word
+        (1.5, 10, NSRange(location: 0, length: 3)),   // a word's exact start
+        (2.49, 10, NSRange(location: 0, length: 3)),  // between words
+        (2.5, 10, NSRange(location: 4, length: 5)),
+        (3.99, 10, NSRange(location: 4, length: 5)),  // the last word, until the next sentence
+        (4.0, 11, nil),                          // a sentence without words
+        (7.0, 12, nil),                          // a sentence where nothing matched
+        (99.0, 12, nil),                         // past the duration
+    ] as [(Double, Int?, NSRange?)])
+    func highlightTable(seconds: Double, index: Int?, word: NSRange?) {
+        let expected = index.map { ReadAlongHighlight(sentenceIndex: $0, word: word) }
+        #expect(PositionMapper.highlight(at: seconds, timings: wordTimings()) == expected)
+    }
+
+    @Test("Word ranges from another cleaner version give the sentence only", arguments: [
+        TextCleaner.version - 1, TextCleaner.version + 1, nil,
+    ] as [Int?])
+    func highlightOtherCleanerVersion(version: Int?) {
+        #expect(PositionMapper.highlight(at: 3, timings: wordTimings(cleanerVersion: version))
+            == ReadAlongHighlight(sentenceIndex: 10))
+    }
+
+    @Test("Empty timings highlight nothing")
+    func highlightEmptyTimings() {
+        let empty = ChapterTimings(chapterID: chapter, voiceIdentifier: "A", duration: 10, sentences: [],
+                                   cleanerVersion: TextCleaner.version)
+        #expect(PositionMapper.highlight(at: 5, timings: empty) == nil)
+    }
+
+    @Test("Timings saved before words were timed still decode and highlight the sentence")
+    func highlightOldTimings() throws {
+        let json = """
+            {"chapterID": "\(chapter.uuidString)", "voiceIdentifier": "A", "duration": 10,
+             "sentences": [{"index": 0, "startSeconds": 1}, {"index": 1, "startSeconds": 4}]}
+            """
+        let old = try JSONDecoder().decode(ChapterTimings.self, from: Data(json.utf8))
+        #expect(old.cleanerVersion == nil)
+        #expect(PositionMapper.highlight(at: 5, timings: old) == ReadAlongHighlight(sentenceIndex: 1))
+    }
+
+    @Test("seconds(ofSentence:offset:) table", arguments: [
+        (10, 0, 1.5),    // first word
+        (10, 2, 1.5),    // inside it
+        (10, 4, 2.5),    // second word
+        (10, 99, 2.5),   // past the text
+        (10, -1, 1.0),   // before every word: the sentence
+        (11, 5, 4.0),    // no words: the sentence
+        (12, 5, 6.0),    // an empty word list
+        (13, 0, nil),    // unknown sentence
+    ] as [(Int, Int, Double?)])
+    func secondsOfWord(index: Int, offset: Int, expected: Double?) {
+        #expect(PositionMapper.seconds(ofSentence: index, offset: offset, timings: wordTimings()) == expected)
+    }
+
+    @Test("Word times from another cleaner version seek to the sentence")
+    func secondsOfWordOtherCleanerVersion() {
+        #expect(PositionMapper.seconds(ofSentence: 10, offset: 4, timings: wordTimings(cleanerVersion: nil)) == 1)
+    }
 }

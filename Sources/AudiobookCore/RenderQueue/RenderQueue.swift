@@ -305,12 +305,19 @@ public actor RenderQueue {
                 let start = i < assembled.partStartSeconds.count ? assembled.partStartSeconds[i] : last
                 for offset in audio.sentenceOffsets {
                     last = max(last, start + offset.startSeconds)
-                    sentences.append(SentenceTiming(index: offset.index, startSeconds: last))
+                    // Words move with their sentence, in order and never before it.
+                    var lastWord = last
+                    let words = offset.words?.map { word in
+                        lastWord = max(lastWord, start + word.startSeconds)
+                        return WordTiming(location: word.location, length: word.length, startSeconds: lastWord)
+                    }
+                    sentences.append(SentenceTiming(index: offset.index, startSeconds: last, words: words))
                 }
             }
             let voice = audios.first?.voiceIdentifier ?? key.voice
             try store.saveTimings(ChapterTimings(chapterID: chapter.id, voiceIdentifier: voice,
-                                                 duration: assembled.duration, sentences: sentences),
+                                                 duration: assembled.duration, sentences: sentences,
+                                                 cleanerVersion: TextCleaner.version),
                                   bookID: item.bookID)
             state.paragraphs = [:]
             state.ready = ReadyChapter(fileURL: destination, duration: assembled.duration)

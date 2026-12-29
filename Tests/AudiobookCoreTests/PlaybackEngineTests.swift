@@ -271,6 +271,49 @@ struct PlaybackEngineTests {
     }
 
     @Test(.enabled(if: playbackAvailable, "needs AVPlayer to play audio from the test process"))
+    func liveTimeMovesBetweenTimeUpdates() async throws {
+        let dir = try makeFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let url = try await chapterFile(in: dir, seconds: 10)
+        let engine = PlaybackEngine()
+        #expect(engine.liveTime == 0)
+        try await engine.load(fileURL: url, startAt: 2.0001)
+        // Exact while paused, so a seek to a word's start shows that word.
+        #expect(engine.liveTime == 2.0001)
+        engine.play()
+        try await Task.sleep(for: .milliseconds(500))
+        var values: Set<Double> = []
+        for _ in 0..<8 {
+            values.insert(engine.liveTime)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(values.count >= 6)
+        engine.pause()
+        #expect(engine.liveTime == engine.currentTime)
+        engine.unload()
+    }
+
+    @Test(.enabled(if: playbackAvailable, "needs AVPlayer to play audio from the test process"))
+    func liveTimeIsNeverBeforeASeekOrStartPosition() async throws {
+        let dir = try makeFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let url = try await chapterFile(in: dir, seconds: 10)
+        let engine = PlaybackEngine()
+        // Word starts between two 1/600 s steps; the last is one bit above a whole microsecond.
+        try await engine.load(fileURL: url, startAt: 5.6656)
+        engine.play()
+        #expect(engine.liveTime >= 5.6656)
+        for target in [2.3456789, 5.6656, 7.0000001, 4.000001.nextUp] {
+            await engine.seek(to: target)
+            #expect(engine.liveTime >= target)
+        }
+        await engine.seek(to: 0)
+        #expect(engine.liveTime < 0.1)
+        await engine.seek(to: 99)
+        #expect(engine.currentTime == engine.duration)
+        #expect(engine.liveTime <= engine.duration)
+        engine.unload()
+    }
+
+    @Test(.enabled(if: playbackAvailable, "needs AVPlayer to play audio from the test process"))
     func playingToTheEndFiresOnEndedExactlyOnce() async throws {
         let dir = try makeFolder(); defer { try? FileManager.default.removeItem(at: dir) }
         let url = try await chapterFile(in: dir, seconds: 3)

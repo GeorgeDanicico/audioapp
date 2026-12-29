@@ -38,7 +38,7 @@ These decisions are settled and shape the rest of the design.
 | Render order | Reading order from the first kept section; a chapter you press play on jumps the queue | Listening can start within a minute or two |
 | Speed | Rendered at normal rate; speed changed in the player | Changing speed never needs a re-render |
 | Voice | One default voice, optional override per book | Changing it re-renders the book, starting at the current chapter |
-| Progress | Saved as chapter + sentence, not as a timestamp | Survives a voice change; enables read-along later |
+| Progress | Saved as chapter + sentence, not as a timestamp | Survives a voice change; enables read-along |
 | Audio folder | `~/Audiobooks/<Book>/NN - <Chapter>.m4a`, chosen once | Files are easy to copy elsewhere |
 | Sandbox | On from the start | Required for the App Store; cheap now, costly to add later |
 | Menu bar | Icon only; popover shows book, chapter and controls | Out of the way when not needed |
@@ -154,7 +154,11 @@ Render state is one of: not queued, queued, rendering (with percent), ready, fai
 - While a chapter renders, the speech marker callback gives the audio time at which each sentence starts. These timings are saved in a small JSON file next to the chapter's cache.
 - The player saves the position as chapter + sentence index + seconds into that sentence, every few seconds and on pause.
 - On resume, the app looks up that sentence's start time in the chapter's current timings. After a voice change the same sentence is found in the new audio, so the listener loses nothing.
-- The same timings later drive read-along highlighting.
+- The same timings drive read-along highlighting.
+- Word times are matched to the displayed words in `WordAligner`. The shown text is never changed, so the reader shows what is printed.
+- The displayed and spoken words are compared like two versions of a text. Equal words pair up. The words between two pairs belong together. For "He paid $20k for it.", the voice says "twenty thousand dollars", so "$20k" owns all three spoken words and stays highlighted for all of them. Tokens with a digit or "&" are expanded to their spoken form before comparing.
+- A displayed word that cannot be matched gets no time, and the same goes for a word the voice does not mark on its own (some voices mark a whole phrase at once). While playing, the previous timed word stays highlighted until the next timed word starts. Before the first timed word of a sentence starts, only the sentence is highlighted.
+- When Kokoro's word times cannot be read, the sentences of that call (one or a few) have none and are highlighted as whole sentences. With Apple voices, a paragraph whose word times were lost is spoken again a few times; words still without a time are left out. The rest of the chapter keeps its own. Chapters rendered before word times were added have none until they are rendered again.
 
 ### Folder layout
 
@@ -351,7 +355,7 @@ Cleanup uses the saved line positions and fonts to tell page furniture, footnote
 ### Phase 6: Later
 
 - [ ] M4B export with chapter markers
-- [ ] Read-along view that highlights the current sentence
+- [x] Read-along view that highlights the current sentence and word
 - [ ] Bookmarks and notes
 - [ ] On-device model to resolve unclear chapter detection
 - [ ] Pronunciation fixes per book
