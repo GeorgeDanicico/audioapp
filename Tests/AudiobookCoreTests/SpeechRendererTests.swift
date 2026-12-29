@@ -237,9 +237,10 @@ struct SpeechRendererTests {
     }
 
     /// Whether the system sends word markers for a voice, asked without the renderer. On GitHub's runners none
-    /// arrived. A few tries, as a full thread pool loses markers.
-    static func sendsWordMarkers(_ identifier: String) async throws -> Bool {
-        let voice = try #require(AVSpeechSynthesisVoice(identifier: identifier))
+    /// arrived. A few tries, as a full thread pool loses markers. Nil when the voice is gone: a new machine may
+    /// replace it while the tests run.
+    static func sendsWordMarkers(_ identifier: String) async throws -> Bool? {
+        guard let voice = AVSpeechSynthesisVoice(identifier: identifier) else { return nil }
         for _ in 0..<5 {
             let synthesizer = AVSpeechSynthesizer()
             let words = countWords(synthesizer, voice)
@@ -271,7 +272,11 @@ struct SpeechRendererTests {
     /// The words of each sentence read back as `expected`, in order and within the sentence's time. With a voice that
     /// sends no word markers there must be no words at all, rather than guessed ones.
     static func checkWords(_ audio: ParagraphAudio, _ paragraph: CleanedParagraph, _ expected: [[String]]) async throws {
-        guard try await sendsWordMarkers(audio.voiceIdentifier) else {
+        guard let sendsMarkers = try await sendsWordMarkers(audio.voiceIdentifier) else {
+            print("SpeechRenderer: \(audio.voiceIdentifier) is no longer installed, words not checked")
+            return
+        }
+        guard sendsMarkers else {
             print("SpeechRenderer: the system sends no word markers for \(audio.voiceIdentifier), words not checked")
             #expect(audio.sentenceOffsets.allSatisfy { $0.words == nil })
             return

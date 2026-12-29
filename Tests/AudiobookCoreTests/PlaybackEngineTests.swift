@@ -59,6 +59,16 @@ struct PlaybackEngineTests {
         return condition()
     }
 
+    /// Seconds of audio played per second, once playback has started. Both clocks are read together, so a busy
+    /// machine that is slow to start or to run the test does not change the result.
+    private func measuredSpeed(_ engine: PlaybackEngine) async -> Double {
+        let start = engine.liveTime
+        guard await wait(timeout: 10, { engine.liveTime > start + 0.1 }) else { return 0 }
+        let first = (audio: engine.liveTime, clock: Date())
+        guard await wait(timeout: 10, { engine.liveTime >= first.audio + 2 }) else { return 0 }
+        return (engine.liveTime - first.audio) / Date().timeIntervalSince(first.clock)
+    }
+
     // MARK: Loading
 
     @Test func loadSeeksExactlyToStartWithoutPlaying() async throws {
@@ -225,11 +235,7 @@ struct PlaybackEngineTests {
         engine.rate = 2.5
         engine.play()
         #expect(engine.isPlaying)
-        let started = Date()
-        #expect(await wait(timeout: 3) { engine.currentTime >= 2.5 })
-        let elapsed = Date().timeIntervalSince(started)
-        // 2.5 s of audio at 2.5× takes about 1 s (allow for start-up).
-        #expect(elapsed < 2.2)
+        #expect(abs(await measuredSpeed(engine) - 2.5) < 0.4)
 
         engine.pause()
         #expect(engine.isPlaying == false)
@@ -239,18 +245,13 @@ struct PlaybackEngineTests {
 
         engine.play()
         #expect(engine.rate == 2.5)
-        let resumed = engine.currentTime
-        let restarted = Date()
-        #expect(await wait(timeout: 3) { engine.currentTime >= resumed + 2.5 })
-        #expect(Date().timeIntervalSince(restarted) < 2.2)
+        #expect(abs(await measuredSpeed(engine) - 2.5) < 0.4)
 
         // A new load keeps the speed.
         try await engine.load(fileURL: url)
         #expect(engine.rate == 2.5)
         engine.play()
-        let reloaded = Date()
-        #expect(await wait(timeout: 3) { engine.currentTime >= 2.5 })
-        #expect(Date().timeIntervalSince(reloaded) < 2.2)
+        #expect(abs(await measuredSpeed(engine) - 2.5) < 0.4)
         engine.unload()
     }
 
