@@ -1,4 +1,5 @@
 import AVFAudio
+import Synchronization
 import Testing
 import Foundation
 @testable import AudiobookCore
@@ -235,8 +236,46 @@ struct SpeechRendererTests {
         #expect(audio.sentenceOffsets.allSatisfy { $0.startSeconds <= audio.duration })
     }
 
-    /// The words of each sentence read back as `expected`, in order and within the sentence's time.
-    static func checkWords(_ audio: ParagraphAudio, _ paragraph: CleanedParagraph, _ expected: [[String]]) {
+    /// Whether the system sends word markers for a voice, asked without the renderer. On GitHub's runners none
+    /// arrived. A few tries, as a full thread pool loses markers.
+    static func sendsWordMarkers(_ identifier: String) async throws -> Bool {
+        let voice = try #require(AVSpeechSynthesisVoice(identifier: identifier))
+        for _ in 0..<5 {
+            let synthesizer = AVSpeechSynthesizer()
+            let words = countWords(synthesizer, voice)
+            for _ in 0..<40 {
+                try await Task.sleep(for: .milliseconds(50))
+                if words.count.withLock({ $0 }) > 0 { return true }
+            }
+        }
+        return false
+    }
+
+    private final class WordCount: Sendable {
+        let count = Mutex(0)
+    }
+
+    /// Not isolated, as the callbacks do not come on the main thread.
+    private nonisolated static func countWords(_ synthesizer: AVSpeechSynthesizer,
+                                               _ voice: AVSpeechSynthesisVoice) -> WordCount {
+        let words = WordCount()
+        let utterance = AVSpeechUtterance(string: "The rain had stopped.")
+        utterance.voice = voice
+        synthesizer.write(utterance, toBufferCallback: { _ in }, toMarkerCallback: { markers in
+            let new = markers.count { $0.mark == .word }
+            words.count.withLock { $0 += new }
+        })
+        return words
+    }
+
+    /// The words of each sentence read back as `expected`, in order and within the sentence's time. With a voice that
+    /// sends no word markers there must be no words at all, rather than guessed ones.
+    static func checkWords(_ audio: ParagraphAudio, _ paragraph: CleanedParagraph, _ expected: [[String]]) async throws {
+        guard try await sendsWordMarkers(audio.voiceIdentifier) else {
+            print("SpeechRenderer: the system sends no word markers for \(audio.voiceIdentifier), words not checked")
+            #expect(audio.sentenceOffsets.allSatisfy { $0.words == nil })
+            return
+        }
         let shown = zip(audio.sentenceOffsets, paragraph.sentences).map { timing, sentence in
             (timing.words ?? []).map {
                 (sentence.text as NSString).substring(with: NSRange(location: $0.location, length: $0.length))
@@ -259,6 +298,7 @@ struct SpeechRendererTests {
         #expect(paragraph.sentences.count == 3)
         let url = folder.appendingPathComponent("p0000.caf")
         let started = Date()
+        let defaultBefore = VoiceCatalog.bestDefault()?.identifier
         let audio = try await renderer.render(paragraph, settings: RenderSettings(), to: url)
         let wall = Date().timeIntervalSince(started)
 
@@ -272,7 +312,8 @@ struct SpeechRendererTests {
         #expect(format.sampleRate == 22050)
         #expect(abs(seconds - audio.duration) <= 0.05)
         #expect(audio.duration > 2 && audio.duration < 20)
-        #expect(audio.voiceIdentifier == VoiceCatalog.bestDefault()?.identifier)
+        // A new machine may still be installing voices, so the default can change while speaking.
+        #expect([defaultBefore, VoiceCatalog.bestDefault()?.identifier].contains(audio.voiceIdentifier))
         Self.checkOffsets(audio, paragraph)
         #expect(audio.sentenceOffsets[0].startSeconds < 0.5)
         print("SpeechRenderer: \(audio.voiceIdentifier) \(String(format: "%.2f", audio.duration)) s audio in "
@@ -282,13 +323,13 @@ struct SpeechRendererTests {
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(names == ["p0000.caf"])
 
-        Self.checkWords(audio, paragraph,
-                        paragraph.sentences.map { $0.text.split(separator: " ").map(String.init) })
+        try await Self.checkWords(audio, paragraph,
+                                  paragraph.sentences.map { $0.text.split(separator: " ").map(String.init) })
         // A token that is spoken as several words ("20 thousand dollars") stays one displayed word.
         let money = Self.paragraph("She paid $20k for it. Then she left.")
         let paid = try await renderer.render(money, settings: RenderSettings(shapeText: true),
                                              to: folder.appendingPathComponent("money.caf"))
-        Self.checkWords(paid, money, [["She", "paid", "$20k", "for", "it."], ["Then", "she", "left."]])
+        try await Self.checkWords(paid, money, [["She", "paid", "$20k", "for", "it."], ["Then", "she", "left."]])
     }
 
     /// Fills the thread pool that carries the markers, so that the first attempt gets the audio without them.
@@ -301,8 +342,8 @@ struct SpeechRendererTests {
         }
         let busy = try await renderer.render(paragraph, settings: RenderSettings(),
                                              to: folder.appendingPathComponent("busy.caf"))
-        Self.checkWords(busy, paragraph,
-                        paragraph.sentences.map { $0.text.split(separator: " ").map(String.init) })
+        try await Self.checkWords(busy, paragraph,
+                                  paragraph.sentences.map { $0.text.split(separator: " ").map(String.init) })
         #expect(abs(try Self.inspect(folder.appendingPathComponent("busy.caf")).seconds - busy.duration) <= 0.05)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["busy.caf"])
     }
